@@ -28,7 +28,7 @@ from . import consumers as consumer_math
 from .announce import next_charge_message, says_plugged
 from . import drivers
 from .drivers.check import run_check
-from .drivers.control import ChargerControl, parse_time
+from .drivers.control import ChargerControl
 from .const import (
     SOLAR_FORECAST_ATTRIBUTE,
     SOLAR_FORECAST_KEEP_HOURS,
@@ -975,7 +975,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     # The planning of the HEMS: fetched every 5 minutes, written every minute into the sensor chosen (its state: where the home
     # takes its energy in the current quarter of an hour) and into the same name ending in "_car" (what the car does)
     planning_entity = entry.options.get(CONF_PLANNING_ENTITY, DEFAULT_PLANNING_ENTITY)
-    planning = {"data": None, "quarter": None, "busy": False}
+    planning = {"data": None, "quarter": None, "busy": False, "received": None}
 
     def _planning_write() -> None:
         data = planning["data"]
@@ -1270,7 +1270,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     if car_status:
         entry.async_on_unload(async_track_state_change_event(hass, sorted(set(car_status.values())), _car_changed))
 
-    # The alert of the next charge, sent once the planning knows the car just plugged in (made 20 s after it at least) and that
+    # The alert of the next charge, sent once the planning knows the car just plugged in (asked for after it: received
+    # PLUG_PLANNING_SECONDS after it at least, by the clock of Home Assistant, not the site's) and that
     # car says it is plugged in (its data may come later than the station's: waited 5 minutes at most); forgotten after 5
     # minutes without such a planning
     announce = {"since": None, "said": None}
@@ -1280,9 +1281,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         if since is None:
             return
         now = dt_util.utcnow()
-        generated = parse_time((planning["data"] or {}).get("generatedAt"))
+        received = planning["received"]
         late = now - since > timedelta(minutes=5)
-        if generated is None or generated < since + timedelta(seconds=20):
+        if received is None or received < since + timedelta(seconds=PLUG_PLANNING_SECONDS - 1):
             if late:
                 announce["since"] = None
             return
@@ -1374,12 +1375,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                     if status == 200:
                         planning["data"] = await resp.json()
                         planning["quarter"] = quarter
+                        planning["received"] = dt_util.utcnow()
                 if status == 405:
                     async with session.get(PLANNING_API_URL, headers=headers, timeout=timeout) as resp:
                         status = resp.status
                         if status == 200:
                             planning["data"] = await resp.json()
                             planning["quarter"] = quarter
+                            planning["received"] = dt_util.utcnow()
                 if status != 200:
                     _LOGGER.debug("Planning: HTTP %s", status)
             except asyncio.CancelledError:
