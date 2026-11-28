@@ -110,6 +110,7 @@
           "consumer_name": "Display name",
           "consumer_category": "Category",
           "consumer_power_entity": "Live power entity (W)",
+          "add_entities": "Entities to add",
           "subtract_entities": "Entities to subtract"
         },
         "data_description": {
@@ -117,7 +118,8 @@
           "consumer_name": "Name shown in the cockpit chart (100 characters at most)",
           "consumer_category": "Kind of appliance, for grouping in the cockpit",
           "consumer_power_entity": "Instantaneous power sensor (W/kW) for the cockpit's Live tab — optional if the main entity is already in watts",
-          "subtract_entities": "Entities whose consumption is subtracted from this consumer (to avoid counting it twice)"
+          "add_entities": "For a group: entities whose consumption is added to the main entity. Power (W, kW) or energy counter (Wh, kWh), mixed freely; a counter is more accurate for the history",
+          "subtract_entities": "Entities whose consumption is subtracted from this consumer, so as not to count it twice (already followed by another consumer). Power or energy counter, mixed freely"
         }
       },
       "edit_consumer": {
@@ -127,6 +129,7 @@
           "consumer_name": "Display name",
           "consumer_category": "Category",
           "consumer_power_entity": "Live power entity (W)",
+          "add_entities": "Entities to add",
           "subtract_entities": "Entities to subtract"
         },
         "data_description": {
@@ -134,7 +137,8 @@
           "consumer_name": "Name shown in the cockpit chart (100 characters at most)",
           "consumer_category": "Kind of appliance, for grouping in the cockpit",
           "consumer_power_entity": "Instantaneous power sensor (W/kW) for the cockpit's Live tab — optional if the main entity is already in watts",
-          "subtract_entities": "Entities whose consumption is subtracted from this consumer (to avoid counting it twice)"
+          "add_entities": "For a group: entities whose consumption is added to the main entity. Power (W, kW) or energy counter (Wh, kWh), mixed freely; a counter is more accurate for the history",
+          "subtract_entities": "Entities whose consumption is subtracted from this consumer, so as not to count it twice (already followed by another consumer). Power or energy counter, mixed freely"
         }
       },
       "chargers": {

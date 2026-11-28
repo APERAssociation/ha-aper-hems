@@ -74,6 +74,7 @@ from .const import (
     CONF_CHARGER_SWITCH_ENTITY,
     CONF_CHARGERS,
     CONF_CONSUMER_POWER_ENTITY,
+    CONF_ADD_ENTITIES,
     CONF_CONSUMERS,
     CONF_GRID_ENTITY,
     CONF_GRID_IMPORT_POSITIVE,
@@ -595,6 +596,9 @@ class AperHemsOptionsFlow(OptionsFlow):
         power_entity = user_input.get(CONF_CONSUMER_POWER_ENTITY)
         if power_entity:
             consumer[CONF_CONSUMER_POWER_ENTITY] = power_entity
+        added = user_input.get(CONF_ADD_ENTITIES)
+        if added:
+            consumer[CONF_ADD_ENTITIES] = added if isinstance(added, list) else [added]
         subtract = user_input.get(CONF_SUBTRACT_ENTITIES)
         if subtract:
             consumer[CONF_SUBTRACT_ENTITIES] = subtract if isinstance(subtract, list) else [subtract]
@@ -633,6 +637,13 @@ class AperHemsOptionsFlow(OptionsFlow):
             schema[vol.Optional(CONF_CONSUMER_POWER_ENTITY, default=d[CONF_CONSUMER_POWER_ENTITY])] = power
         else:
             schema[vol.Optional(CONF_CONSUMER_POWER_ENTITY)] = power
+
+        # A group: power sensors or energy counters added to the main one, mixed freely
+        added = EntitySelector(EntitySelectorConfig(domain="sensor", multiple=True))
+        if d.get(CONF_ADD_ENTITIES):
+            schema[vol.Optional(CONF_ADD_ENTITIES, default=d[CONF_ADD_ENTITIES])] = added
+        else:
+            schema[vol.Optional(CONF_ADD_ENTITIES)] = added
 
         subtract = EntitySelector(EntitySelectorConfig(domain="sensor", multiple=True))
         if d.get(CONF_SUBTRACT_ENTITIES):

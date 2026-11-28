@@ -24,6 +24,7 @@ from homeassistant.helpers.event import (async_call_later, async_track_state_cha
                                          async_track_time_interval)
 from homeassistant.util import dt as dt_util
 
+from . import consumers as consumer_math
 from . import drivers
 from .drivers.check import run_check
 from .drivers.control import ChargerControl
@@ -98,6 +99,7 @@ from .const import (
     CONF_SOLAR_FIELDS,
     CONF_SOLAR_FORECAST,
     CONF_SUBTRACT_ENTITIES,
+    CONF_ADD_ENTITIES,
     CONF_UPDATE_INTERVAL,
     CONSUMER_NAME_LENGTH,
     COVERAGE_API_URL,
@@ -126,20 +128,6 @@ AperHemsConfigEntry = ConfigEntry
 
 def _bucket_start(dt: datetime) -> datetime:
     return dt.replace(minute=(dt.minute // BUCKET_MINUTES) * BUCKET_MINUTES, second=0, microsecond=0)
-
-
-def _subtract_histories(main_history: list[dict], sub_histories: list[list[dict]]) -> list[dict]:
-    """Subtract values of sub_histories from main_history, matching by timestamp."""
-    if not sub_histories:
-        return main_history
-    sub_maps = [{pt["timestamp"]: pt["value"] for pt in sh} for sh in sub_histories]
-    result = []
-    for pt in main_history:
-        val = pt["value"]
-        for sm in sub_maps:
-            val -= sm.get(pt["timestamp"], 0)
-        result.append({"timestamp": pt["timestamp"], "value": round(max(0, val), 4)})
-    return result
 
 
 def _aggregate_15min(states: list, period_start: datetime, period_end: datetime) -> list[dict]:
@@ -566,28 +554,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             if is_counter is None:
                 continue
             c_history = await _get_history(hass, start, end, entity_id, use_delta=is_counter)
+            # A counter whose unit is not loaded yet (cache): kWh, as for the meters
+            c_unit = unit or ("kWh" if is_counter else "")
+            added_ids = consumer.get(CONF_ADD_ENTITIES, [])
             subtract_ids = consumer.get(CONF_SUBTRACT_ENTITIES, [])
-            if subtract_ids:
-                sub_histories = []
-                for sub_eid in subtract_ids:
-                    sub_counter, _sc, _dc, _u = _detect_counter(hass, sub_eid, f"sub:{sub_eid}")
-                    if sub_counter is None:
-                        continue
-                    if sub_counter != is_counter:
-                        _LOGGER.warning(
-                            "Consumer %s: subtract entity %s has different type (counter=%s vs parent counter=%s), forcing parent mode",
-                            name, sub_eid, sub_counter, is_counter,
-                        )
-                    sub_histories.append(await _get_history(hass, start, end, sub_eid, use_delta=is_counter))
-                c_history = _subtract_histories(c_history, sub_histories)
+            if added_ids or subtract_ids:
+                # A group, or entities counted elsewhere: each entity read in its own kind (power or energy), in kWh per
+                # quarter of an hour, then main + added - subtracted
+                async def _kwh_of(eid: str) -> list[dict] | None:
+                    counter, _sc, _dc, eid_unit = _detect_counter(hass, eid, f"{name}:{eid}")
+                    if counter is None:
+                        return None
+                    history = await _get_history(hass, start, end, eid, use_delta=counter)
+                    return consumer_math.to_kwh(history, eid_unit or _unit(hass, eid), counter)
+
+                added = [h for h in [await _kwh_of(eid) for eid in added_ids] if h is not None]
+                subtracted = [h for h in [await _kwh_of(eid) for eid in subtract_ids] if h is not None]
+                c_history = consumer_math.combine(consumer_math.to_kwh(c_history, c_unit, is_counter), added, subtracted)
+                c_unit = "kWh"
             _LOGGER.debug(
-                "Consumer %s: sc=%r dc=%r unit=%r counter=%s pts=%d subs=%d",
-                name, sc, dc, unit, is_counter, len(c_history), len(subtract_ids),
+                "Consumer %s: sc=%r dc=%r unit=%r counter=%s pts=%d adds=%d subs=%d",
+                name, sc, dc, unit, is_counter, len(c_history), len(added_ids), len(subtract_ids),
             )
             payload["consumers"].append({
                 "name": name,
-                # A counter whose unit is not loaded yet (cache): kWh, as for the meters
-                "unit": unit or ("kWh" if is_counter else ""),
+                "unit": c_unit,
                 "category": consumer.get("category", "other"),
                 "history": c_history,
             })
@@ -775,23 +766,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                 # The main entity is used when it is a power sensor, not an energy counter
                 if _detect_counter(hass, consumer["entity"], consumer["name"])[0] is False:
                     power_eid = consumer["entity"]
-            if not power_eid:
-                continue
-            power_w = _read_power_w(power_eid)
-            if power_w is None:
-                continue
+            main_w = _read_power_w(power_eid) if power_eid else None
             # A station whose status says it no longer charges: 0 W at once (its power sensor, from the cloud or the meter
             # values of OCPP, is a minute or so late)
-            if consumer.get("category") == "ev_charger" and _charger_stopped(power_eid):
-                power_w = 0
-            for sub_eid in consumer.get(CONF_SUBTRACT_ENTITIES, []):
-                sub_w = _read_power_w(sub_eid)
-                if sub_w is not None:
-                    power_w -= sub_w
+            if main_w is not None and consumer.get("category") == "ev_charger" and _charger_stopped(power_eid):
+                main_w = 0
+
+            def _powers(ids: list[str], label: str) -> list[float | None]:
+                # Only power sensors are live: an energy counter counts 0
+                return [_read_power_w(eid) if _detect_counter(hass, eid, f"{label}:{eid}")[0] is False else None for eid in ids]
+
+            power_w = consumer_math.live_power(main_w, _powers(consumer.get(CONF_ADD_ENTITIES, []), consumer["name"]),
+                                               _powers(consumer.get(CONF_SUBTRACT_ENTITIES, []), consumer["name"]))
+            if power_w is None:
+                continue
             consumers_live.append({
                 "name": consumer["name"],
                 "category": consumer.get("category", "other"),
-                "power": round(max(0, power_w), 1),
+                "power": power_w,
             })
 
         return {
@@ -1313,6 +1305,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     live_entities = [eid for eid in (grid_entity, production_entity, battery_entity, battery_soc_entity) if eid]
     for consumer in entry.options.get(CONF_CONSUMERS, []):
         live_entities.append(consumer.get(CONF_CONSUMER_POWER_ENTITY) or consumer["entity"])
+        live_entities.extend(consumer.get(CONF_ADD_ENTITIES, []))
         live_entities.extend(consumer.get(CONF_SUBTRACT_ENTITIES, []))
     entry.async_on_unload(async_track_state_change_event(hass, sorted(set(live_entities)), _live_changed))
     entry.async_on_unload(async_track_time_interval(hass, _live_tick, timedelta(seconds=1)))

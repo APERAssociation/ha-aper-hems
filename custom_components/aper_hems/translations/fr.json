@@ -110,6 +110,7 @@
           "consumer_name": "Nom d'affichage",
           "consumer_category": "Catégorie",
           "consumer_power_entity": "Entité puissance live (W)",
+          "add_entities": "Entités à ajouter",
           "subtract_entities": "Entités à soustraire"
         },
         "data_description": {
@@ -117,7 +118,8 @@
           "consumer_name": "Nom qui apparaîtra dans le graphique du cockpit (100 caractères au plus)",
           "consumer_category": "Type d'appareil pour le regroupement dans le cockpit",
           "consumer_power_entity": "Capteur de puissance instantanée (W/kW) pour l'onglet Live du cockpit — facultatif si l'entité principale est déjà en watts",
-          "subtract_entities": "Entités dont la consommation sera soustraite de ce consommateur (pour éviter le double comptage)"
+          "add_entities": "Pour un groupe : entités dont la consommation s'ajoute à celle de l'entité principale. Puissance (W, kW) ou compteur d'énergie (Wh, kWh), mélangés librement ; un compteur est plus précis pour l'historique",
+          "subtract_entities": "Entités dont la consommation est soustraite de ce consommateur, pour ne pas la compter deux fois (déjà suivie par un autre consommateur). Puissance ou compteur d'énergie, mélangés librement"
         }
       },
       "edit_consumer": {
@@ -127,6 +129,7 @@
           "consumer_name": "Nom d'affichage",
           "consumer_category": "Catégorie",
           "consumer_power_entity": "Entité puissance live (W)",
+          "add_entities": "Entités à ajouter",
           "subtract_entities": "Entités à soustraire"
         },
         "data_description": {
@@ -134,7 +137,8 @@
           "consumer_name": "Nom qui apparaîtra dans le graphique du cockpit (100 caractères au plus)",
           "consumer_category": "Type d'appareil pour le regroupement dans le cockpit",
           "consumer_power_entity": "Capteur de puissance instantanée (W/kW) pour l'onglet Live du cockpit — facultatif si l'entité principale est déjà en watts",
-          "subtract_entities": "Entités dont la consommation sera soustraite de ce consommateur (pour éviter le double comptage)"
+          "add_entities": "Pour un groupe : entités dont la consommation s'ajoute à celle de l'entité principale. Puissance (W, kW) ou compteur d'énergie (Wh, kWh), mélangés librement ; un compteur est plus précis pour l'historique",
+          "subtract_entities": "Entités dont la consommation est soustraite de ce consommateur, pour ne pas la compter deux fois (déjà suivie par un autre consommateur). Puissance ou compteur d'énergie, mélangés librement"
         }
       },
       "chargers": {

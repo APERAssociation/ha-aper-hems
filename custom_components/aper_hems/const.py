@@ -15,6 +15,8 @@ CONF_METER_BATTERY_DISCHARGE = "meter_battery_discharge"
 CONF_BATTERY_CHARGE_POSITIVE = "battery_charge_positive"
 CONF_CONSUMERS = "consumers"
 CONF_SUBTRACT_ENTITIES = "subtract_entities"
+# Entities added to a consumer (a group: power sensors or energy counters, mixed freely with the main one)
+CONF_ADD_ENTITIES = "add_entities"
 CONF_CONSUMER_POWER_ENTITY = "consumer_power_entity"
 
 # Solar production forecast: the solar fields (one per roof side), each with the sensors of Open-Meteo Solar Forecast (or
