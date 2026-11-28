@@ -25,9 +25,10 @@ from homeassistant.helpers.event import (async_call_later, async_track_state_cha
 from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
+from .announce import next_charge_message
 from . import drivers
 from .drivers.check import run_check
-from .drivers.control import ChargerControl
+from .drivers.control import ChargerControl, parse_time
 from .const import (
     SOLAR_FORECAST_ATTRIBUTE,
     SOLAR_FORECAST_KEEP_HOURS,
@@ -1202,12 +1203,47 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         entry.async_on_unload(async_track_state_change_event(hass, [grid_entity], _grid_changed))
 
     async def _drive_chargers() -> None:
+        now = dt_util.utcnow()
         if not chargers_control[CONF_CHARGERS_CONTROL] or testing["on"]:
-            return
-        if await charger_control.tick(planning["data"], dt_util.utcnow(), bool(chargers_control[CONF_CHARGERS_CONTROL_TEST])):
-            # A car just plugged in: the planning asked again once the site knows it (the devices are sent within 10 s)
+            # Not driven: only a car plugged in seen, for the alert of its next charge
+            plugged = charger_control.watch_plugs(now)
+        else:
+            plugged = await charger_control.tick(planning["data"], now, bool(chargers_control[CONF_CHARGERS_CONTROL_TEST]))
+        if plugged:
+            # A car just plugged in: the planning asked again once the site knows it (the devices are sent within 10 s), then
+            # the phones told when it will charge
             planning["quarter"] = None
+            announce["since"] = now
             async_call_later(hass, 30, _planning_tick)
+
+    # The alert of the next charge, sent once the planning knows the car just plugged in (made 20 s after it at least);
+    # forgotten after 5 minutes without such a planning
+    announce = {"since": None}
+
+    async def _announce() -> None:
+        since = announce["since"]
+        if since is None:
+            return
+        generated = parse_time((planning["data"] or {}).get("generatedAt"))
+        if generated is None or generated < since + timedelta(seconds=20):
+            if dt_util.utcnow() - since > timedelta(minutes=5):
+                announce["since"] = None
+            return
+        announce["since"] = None
+        said = next_charge_message(planning["data"], dt_util.utcnow(), dt_util.as_local)
+        if said is not None:
+            await _push(*said)
+
+    async def _push(title: str, message: str) -> None:
+        """In Home Assistant, and on every phone of its app (the notify services mobile_app_…)."""
+        persistent_notification.async_create(hass, message, title, f"{DOMAIN}_next_charge")
+        for service in hass.services.async_services().get("notify", {}):
+            if not service.startswith("mobile_app_"):
+                continue
+            try:
+                await hass.services.async_call("notify", service, {"title": title, "message": message}, blocking=False)
+            except Exception as err:  # noqa: BLE001 - one phone not reached must not stop the others
+                _LOGGER.warning("Alert of the next charge not sent to %s: %s", service, err)
 
     # The test of a station (action aper_hems.test_charger): the real station driven step by step, the report in a
     # notification; the control waits meanwhile
@@ -1293,6 +1329,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             finally:
                 planning["busy"] = False
         _planning_write()
+        await _announce()
         # The stations first: what the battery does follows a charge on the sun
         await _drive_chargers()
         await _control()
