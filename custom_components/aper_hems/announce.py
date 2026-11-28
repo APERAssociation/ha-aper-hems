@@ -4,6 +4,7 @@ HEMS. Without Home Assistant, to be tested.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Callable
 
@@ -12,19 +13,40 @@ from .drivers.control import parse_time
 # A charge goes on across a pause of 2 hours at most (as the next charge of the Cockpit)
 PAUSE_QUARTERS = 8
 
-_PLUGGED_WORDS = ("plug", "connect", "branch", "charg")
-_UNPLUGGED_WORDS = ("unplug", "disconnect", "déconnect", "deconnect", "débranch", "debranch", "not ", "non ", "pas ", "discharg",
-                    "décharg", "not_")
+# The words of the site (VehicleService.ReadState), the same table of states tested on both sides
+_PLUGGED_WORDS = ("connect", "branch", "plug", "prepar", "wait", "attente", "pause", "suspend", "schedul", "programm", "stop",
+                  "start", "lock", "verrouill", "no power", "nopower")
+_DONE_WORDS = ("complete", "termin", "full", "plein", "finish", "fini", "reached", "ended")
+_UNPLUGGED_WORDS = ("disconnect", "déconnect", "deconnect", "unplug", "débranch", "debranch", "available", "disponible")
+
+
+def read_state(raw: str | None) -> str:
+    """What the status of a car says, as the site reads it: charging, plugged, unplugged, home, away or unknown."""
+    state = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", (raw or "").strip()).lower().replace("_", " ")
+    if state in ("", "unknown", "unavailable", "inconnu"):
+        return "unknown"
+    if state in ("home", "maison", "à la maison"):
+        return "home"
+    if state in ("not home", "away", "absent") or "driving" in state or "en route" in state:
+        return "away"
+    if state in ("off", "false", "no", "none", "idle", "ready") or any(w in state for w in _UNPLUGGED_WORDS):
+        return "unplugged"
+    # "not charging": plugged or not, it does not say
+    if state.startswith(("not ", "non ", "pas ")):
+        return "unplugged" if any(w in state for w in ("connect", "plug", "branch")) else "unknown"
+    # A charge that is over: still plugged
+    if any(w in state for w in _DONE_WORDS):
+        return "plugged"
+    if "charg" in state and "discharg" not in state and "décharg" not in state:
+        return "charging"
+    if state in ("on", "true", "yes") or any(w in state for w in _PLUGGED_WORDS):
+        return "plugged"
+    return "unknown"
 
 
 def says_plugged(state: str | None) -> bool:
-    """Whether the status of a car says it is plugged in (or charging), as the site reads it: "on", "plugged", "Charging"…"""
-    text = (state or "").strip().lower()
-    if text in ("on", "true", "yes"):
-        return True
-    if text in ("", "off", "false", "no", "unknown", "unavailable") or any(w in text for w in _UNPLUGGED_WORDS):
-        return False
-    return any(w in text for w in _PLUGGED_WORDS)
+    """Whether the status of a car says it is plugged in (or charging)."""
+    return read_state(state) in ("plugged", "charging")
 
 
 def next_charge_message(data: dict | None, now: datetime, local: Callable[[datetime], datetime]) -> tuple[str, str] | None:

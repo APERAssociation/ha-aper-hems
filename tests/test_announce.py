@@ -19,7 +19,42 @@ if "aper_hems" not in sys.modules:
     package.__path__ = [str(PACKAGE)]
     sys.modules["aper_hems"] = package
 
-from aper_hems.announce import next_charge_message, says_plugged  # noqa: E402
+from aper_hems.announce import next_charge_message, read_state, says_plugged  # noqa: E402
+
+# The states of the car integrations (Tesla, Audi / VW, BMW, Renault, Ford, a plug sensor…): the same table in the tests of
+# the site (VehicleServiceTests.ReadState_UnderstandsTheCarIntegrations)
+STATES = [
+        ("Disconnected", "unplugged"),
+        ("Stopped", "plugged"),
+        ("Charging", "charging"),
+        ("Complete", "plugged"),
+        ("Starting", "plugged"),
+        ("NoPower", "plugged"),
+        ("no_power", "plugged"),
+        ("connected", "plugged"),
+        ("disconnected", "unplugged"),
+        ("readyForCharging", "charging"),
+        ("notReadyForCharging", "unknown"),
+        ("chargePurposeReachedAndConservation", "plugged"),
+        ("PLUGGED_IN", "plugged"),
+        ("WAITING_FOR_CHARGING", "charging"),
+        ("FINISHED_FULLY_CHARGED", "plugged"),
+        ("NOT_CHARGING", "unknown"),
+        ("TARGET_REACHED", "plugged"),
+        ("plugged", "plugged"),
+        ("unplugged", "unplugged"),
+        ("charge_in_progress", "charging"),
+        ("charge_ended", "plugged"),
+        ("not_in_charge", "unknown"),
+        ("CONNECTED", "plugged"),
+        ("DISCONNECTED", "unplugged"),
+        ("ChargeTargetReached", "plugged"),
+        ("on", "plugged"),
+        ("off", "unplugged"),
+        ("not_home", "away"),
+        ("home", "home"),
+        ("unavailable", "unknown"),
+]
 
 # Saturday 28 November 2026, 18:00 in Switzerland (17:00 UTC)
 NOW = datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
@@ -69,11 +104,12 @@ class AnnounceTests(unittest.TestCase):
         self.assertIsNone(next_charge_message(None, NOW, local))
 
     def test_reads_whether_a_car_says_it_is_plugged_in(self):
-        # As the site: the car that turns to one of these is the one on the station, and the alert waits for it
-        for state in ("on", "Plugged", "connected", "Charging", "branchée", "Complete charging"):
-            self.assertTrue(says_plugged(state), state)
-        for state in ("off", "Disconnected", "not_plugged", "Not charging", "unavailable", "home", None):
-            self.assertFalse(says_plugged(state), state)
+        # As the site (VehicleService.ReadState, the same table in its tests): the car that turns to plugged or charging is the
+        # one on the station, and the alert waits for it
+        for state, expected in STATES:
+            self.assertEqual(read_state(state), expected, state)
+            self.assertEqual(says_plugged(state), expected in ("plugged", "charging"), state)
+        self.assertFalse(says_plugged(None))
 
 
 if __name__ == "__main__":
