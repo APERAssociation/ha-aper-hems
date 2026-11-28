@@ -1256,7 +1256,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         # A car that now says it is plugged in, a station in use: the planning asked again (the site gives the station to the car
         # that said it last) and the phones told, once, with that car (its data often comes after the station's)
         new, old = event.data.get("new_state"), event.data.get("old_state")
-        if testing["on"] or new is None or not says_plugged(new.state) or (old is not None and says_plugged(old.state)):
+        # From unavailable or unknown (Home Assistant starting, the car's integration back): not a car plugged in
+        if (testing["on"] or new is None or not says_plugged(new.state) or old is None
+                or old.state in ("unavailable", "unknown") or says_plugged(old.state)):
             return
         if not charger_control.any_plugged():
             return
