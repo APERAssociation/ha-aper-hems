@@ -185,6 +185,10 @@ class ChargerControl:
             return None
         return next((q for q in data.get("quarters", []) if parse_time(q.get("start")) == start + timedelta(minutes=15)), None)
 
+    def any_plugged(self) -> bool:
+        """Whether a station has a car plugged into it, as last seen."""
+        return any(plug.get("unplugged") is False for plug in self.plugs.values())
+
     def watch_plugs(self, now: datetime) -> bool:
         """Only whether a car was just plugged in (the stations not driven: the alert of the next charge all the same)."""
         return self._watch_plugs(now)

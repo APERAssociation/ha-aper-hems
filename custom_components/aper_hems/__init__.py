@@ -25,7 +25,7 @@ from homeassistant.helpers.event import (async_call_later, async_track_state_cha
 from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
-from .announce import next_charge_message
+from .announce import next_charge_message, says_plugged
 from . import drivers
 from .drivers.check import run_check
 from .drivers.control import ChargerControl, parse_time
@@ -921,9 +921,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
     devices = {"dirty": True, "busy": False, "last_sent": 0.0}
 
+    # A car or a station that says it is plugged in or not: sent at once, not at the next tick (the site gives the station to
+    # the car that said it last)
+    plug_states = {e for e in [*(c.get(CONF_CAR_STATUS_ENTITY) for c in entry.options.get(CONF_CARS, [])),
+                               *(c.get(CONF_CHARGER_PLUGGED_ENTITY) for c in entry.options.get(CONF_CHARGERS, []))] if e}
+
     @callback
-    def _devices_changed(_event: Event) -> None:
+    def _devices_changed(event: Event) -> None:
         devices["dirty"] = True
+        if event.data.get("entity_id") in plug_states and not devices["busy"]:
+            hass.async_create_task(_devices_tick())
 
     async def _devices_tick(_now=None):
         if devices["busy"]:
@@ -1235,22 +1242,57 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     if plug_entities:
         entry.async_on_unload(async_track_state_change_event(hass, plug_entities, _plug_changed))
 
-    # The alert of the next charge, sent once the planning knows the car just plugged in (made 20 s after it at least);
-    # forgotten after 5 minutes without such a planning
-    announce = {"since": None}
+    # The status entity of each car (name → entity): the car that says it is plugged in is the one on the station
+    car_status = {c.get(CONF_NAME): c.get(CONF_CAR_STATUS_ENTITY) for c in entry.options.get(CONF_CARS, [])
+                  if c.get(CONF_NAME) and c.get(CONF_CAR_STATUS_ENTITY)}
+
+    def _car_says_plugged(name: str | None) -> bool:
+        entity = car_status.get(name)
+        state = hass.states.get(entity) if entity else None
+        return entity is None or (state is not None and says_plugged(state.state))
+
+    @callback
+    def _car_changed(event: Event) -> None:
+        # A car that now says it is plugged in, a station in use: the planning asked again (the site gives the station to the car
+        # that said it last) and the phones told, once, with that car (its data often comes after the station's)
+        new, old = event.data.get("new_state"), event.data.get("old_state")
+        if testing["on"] or new is None or not says_plugged(new.state) or (old is not None and says_plugged(old.state)):
+            return
+        if not charger_control.any_plugged():
+            return
+        name = next((n for n, e in car_status.items() if e == event.data.get("entity_id")), None)
+        now = dt_util.utcnow()
+        last = announce["said"]
+        if last is not None and last[0] == name and now - last[1] < timedelta(minutes=10):
+            return
+        _plugged_in(now)
+
+    if car_status:
+        entry.async_on_unload(async_track_state_change_event(hass, sorted(set(car_status.values())), _car_changed))
+
+    # The alert of the next charge, sent once the planning knows the car just plugged in (made 20 s after it at least) and that
+    # car says it is plugged in (its data may come later than the station's: waited 5 minutes at most); forgotten after 5
+    # minutes without such a planning
+    announce = {"since": None, "said": None}
 
     async def _announce() -> None:
         since = announce["since"]
         if since is None:
             return
+        now = dt_util.utcnow()
         generated = parse_time((planning["data"] or {}).get("generatedAt"))
+        late = now - since > timedelta(minutes=5)
         if generated is None or generated < since + timedelta(seconds=20):
-            if dt_util.utcnow() - since > timedelta(minutes=5):
+            if late:
                 announce["since"] = None
             return
+        car = (planning["data"] or {}).get("carName")
+        if not late and car is not None and not _car_says_plugged(car):
+            return
         announce["since"] = None
-        said = next_charge_message(planning["data"], dt_util.utcnow(), dt_util.as_local)
+        said = next_charge_message(planning["data"], now, dt_util.as_local)
         if said is not None:
+            announce["said"] = (car, now)
             await _push(*said)
 
     async def _push(title: str, message: str) -> None:

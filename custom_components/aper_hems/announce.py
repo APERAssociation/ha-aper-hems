@@ -12,6 +12,20 @@ from .drivers.control import parse_time
 # A charge goes on across a pause of 2 hours at most (as the next charge of the Cockpit)
 PAUSE_QUARTERS = 8
 
+_PLUGGED_WORDS = ("plug", "connect", "branch", "charg")
+_UNPLUGGED_WORDS = ("unplug", "disconnect", "déconnect", "deconnect", "débranch", "debranch", "not ", "non ", "pas ", "discharg",
+                    "décharg", "not_")
+
+
+def says_plugged(state: str | None) -> bool:
+    """Whether the status of a car says it is plugged in (or charging), as the site reads it: "on", "plugged", "Charging"…"""
+    text = (state or "").strip().lower()
+    if text in ("on", "true", "yes"):
+        return True
+    if text in ("", "off", "false", "no", "unknown", "unavailable") or any(w in text for w in _UNPLUGGED_WORDS):
+        return False
+    return any(w in text for w in _PLUGGED_WORDS)
+
 
 def next_charge_message(data: dict | None, now: datetime, local: Callable[[datetime], datetime]) -> tuple[str, str] | None:
     """(title, message) of the next charge planned for the car plugged in, from now; None without a planning.

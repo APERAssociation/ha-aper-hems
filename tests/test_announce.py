@@ -19,7 +19,7 @@ if "aper_hems" not in sys.modules:
     package.__path__ = [str(PACKAGE)]
     sys.modules["aper_hems"] = package
 
-from aper_hems.announce import next_charge_message  # noqa: E402
+from aper_hems.announce import next_charge_message, says_plugged  # noqa: E402
 
 # Saturday 28 November 2026, 18:00 in Switzerland (17:00 UTC)
 NOW = datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
@@ -67,6 +67,13 @@ class AnnounceTests(unittest.TestCase):
         _, message = next_charge_message(planning({}), NOW, local)
         self.assertIn("Pas de recharge prévue pour l'instant", message)
         self.assertIsNone(next_charge_message(None, NOW, local))
+
+    def test_reads_whether_a_car_says_it_is_plugged_in(self):
+        # As the site: the car that turns to one of these is the one on the station, and the alert waits for it
+        for state in ("on", "Plugged", "connected", "Charging", "branchée", "Complete charging"):
+            self.assertTrue(says_plugged(state), state)
+        for state in ("off", "Disconnected", "not_plugged", "Not charging", "unavailable", "home", None):
+            self.assertFalse(says_plugged(state), state)
 
 
 if __name__ == "__main__":
