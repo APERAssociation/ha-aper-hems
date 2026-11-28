@@ -244,6 +244,14 @@ class ChargerControl:
         if driver.is_unplugged() and state["blocked"]:
             state.update(blocked=False, want=None, pending_start=False)
             self.log(name, "nouveau cycle", "Voiture débranchée", test, status=status)
+        # Waiting to be unplugged, and the station charges again: another car plugged in faster than its status was read (the
+        # unplugging never seen), or the car asking again: a new cycle, the station driven again (a charge the settings do not
+        # want is stopped)
+        if state["blocked"] and driver.is_running():
+            state.update(blocked=False, want=None, pending_start=False, done_since=None, started_at=None, start_tries=0,
+                         ran=False, restarts=0)
+            self.log(name, "nouveau cycle", "La borne charge de nouveau : voiture changée sans débranchement vu, "
+                     "ou qui redemande de l'énergie", test, status=status)
         if driver.is_unplugged():
             state["manual"] = None
             await self._free_phases(name, driver, state, test, "Voiture débranchée")

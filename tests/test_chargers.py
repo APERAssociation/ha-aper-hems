@@ -525,6 +525,20 @@ class EaseeTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(planning("charge", charger="Easee"), minutes=3)
         self.assertIn("resume", h.station.sent())
 
+    async def test_another_car_plugged_in_without_the_unplugging_seen_is_driven_again(self):
+        # The first car full (completed): nothing until it is unplugged; another car plugged in within the minute, the station
+        # charging by itself without "disconnected" ever read: a new cycle, its charge stopped when the planning waits
+        h = self.harness(FakeEasee(status="completed"))
+        await h.tick(planning("charge", charger="Easee"))
+        self.assertIn("attente débranchement", h.commands())
+        h.station.status = "charging"
+        await h.tick(planning("wait", charger="Easee"), minutes=1)
+        await h.tick(planning("wait", charger="Easee"), minutes=2)
+        await h.tick(planning("wait", charger="Easee"), minutes=3)
+        self.assertIn("nouveau cycle", h.commands())
+        self.assertIn("pause", h.station.sent())
+        self.assertEqual(h.station.status, "awaiting_start")
+
     async def test_a_car_that_stays_ready_to_charge_blocks_until_unplugged(self):
         h = self.harness(FakeEasee(status="awaiting_start", car_takes=False))
         await h.tick(planning("charge", charger="Easee"))
