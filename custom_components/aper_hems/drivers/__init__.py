@@ -26,6 +26,9 @@ class ChargerDriver:
 
     # The statuses (as its status entity gives them, in lower case) in which a charge may be started; empty: any
     START_STATUSES: tuple[str, ...] = ()
+    # A station that waits for the order to start (OCPP): plugged in, nothing planned now, its charge started anyway and paused
+    # at the next minute, so that the car sees a station that answers (an Audi waiting says the charge failed)
+    START_ON_PLUG = False
     # A charge that ended by itself, to be started again (none unless the brand says)
     RESTART_STATUSES: tuple[str, ...] = ()
     # The statuses of a charge in progress (started, the car taking energy or not), and of one actually charging
@@ -120,6 +123,7 @@ class WallboxDriver(ChargerDriver):
     once the car wants no more energy (SuspendedEV), nothing more is tried until the car is unplugged (Available)."""
 
     START_STATUSES = ("preparing", "finishing", "suspendedevse")
+    START_ON_PLUG = True
     # A charge that ended by itself, the car still plugged in (no transaction any more)
     RESTART_STATUSES = ("preparing", "finishing")
     CHARGING_STATUSES = ("charging", "suspendedev", "suspendedevse")

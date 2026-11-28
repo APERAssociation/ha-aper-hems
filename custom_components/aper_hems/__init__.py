@@ -101,6 +101,7 @@ from .const import (
     CONF_SOLAR_FORECAST,
     CONF_SUBTRACT_ENTITIES,
     CONF_ADD_ENTITIES,
+    PLUG_PLANNING_SECONDS,
     CONF_UPDATE_INTERVAL,
     CONSUMER_NAME_LENGTH,
     COVERAGE_API_URL,
@@ -1210,11 +1211,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         else:
             plugged = await charger_control.tick(planning["data"], now, bool(chargers_control[CONF_CHARGERS_CONTROL_TEST]))
         if plugged:
-            # A car just plugged in: the planning asked again once the site knows it (the devices are sent within 10 s), then
-            # the phones told when it will charge
-            planning["quarter"] = None
-            announce["since"] = now
-            async_call_later(hass, 30, _planning_tick)
+            _plugged_in(now)
+
+    def _plugged_in(now) -> None:
+        """A car just plugged in: the planning asked again once the site knows it (the devices are sent within 10 s), the station
+        started then if it charges (a station in OCPP mode waits for that order, and a car waiting too long says the charge
+        failed), and the phones told when it will charge."""
+        planning["quarter"] = None
+        announce["since"] = now
+        async_call_later(hass, PLUG_PLANNING_SECONDS, _planning_tick)
+
+    @callback
+    def _plug_changed(_event: Event) -> None:
+        # The status of a station changed: a car plugged in seen at once, not at the next minute
+        if testing["on"]:
+            return
+        now = dt_util.utcnow()
+        if charger_control.watch_plugs(now):
+            _plugged_in(now)
+
+    plug_entities = sorted({c.get(CONF_CHARGER_PLUGGED_ENTITY) for c in entry.options.get(CONF_CHARGERS, [])
+                            if c.get(CONF_CHARGER_PLUGGED_ENTITY)})
+    if plug_entities:
+        entry.async_on_unload(async_track_state_change_event(hass, plug_entities, _plug_changed))
 
     # The alert of the next charge, sent once the planning knows the car just plugged in (made 20 s after it at least);
     # forgotten after 5 minutes without such a planning

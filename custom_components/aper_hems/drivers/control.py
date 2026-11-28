@@ -209,6 +209,7 @@ class ChargerControl:
                                  ran=False, restarts=0)
                 if not unplugged:
                     plug["plugged_at"] = now
+                    plug["woken"] = False
                     plugged = True
                     self.log(name, "branchée", "Voiture branchée : planning redemandé", False, status=driver.status())
                 else:
@@ -282,6 +283,19 @@ class ChargerControl:
             await send("stop", driver.stop, "La borne a démarré seule au branchement : "
                        + (quarter.get("carLabel") or "pas de recharge prévue maintenant"))
             await self._free_phases(name, driver, state, test, "Fin de la recharge pilotée")
+            return
+        # A station that waits for the order to start (OCPP), just plugged in, nothing planned now: its charge started anyway, at
+        # its lowest current, and paused at the next minute by the rule above (the car sees a pause of the station, not a station
+        # that does not answer; an Audi waiting says the charge failed); a charge planned later starts from that pause
+        if (not want and driver.START_ON_PLUG and plug.get("plugged_at") is not None and not plug.get("woken")
+                and driver.can_start() and not driver.is_charging()
+                and now - plug["plugged_at"] <= timedelta(minutes=PLUG_START_WINDOW_MINUTES)):
+            plug["woken"] = True
+            state["want"] = False
+            low = int(charger.get(CONF_CHARGER_MIN_CURRENT, DEFAULT_MIN_CURRENT))
+            await send(f"{low} A", lambda: driver.set_current(low), "Branchement : courant minimal avant l'autorisation", current_a=low)
+            await send("start", driver.start, "Branchement : la recharge est autorisée puis mise en pause à la minute suivante, "
+                       + (quarter.get("carLabel") or "rien de prévu maintenant") + " (la voiture voit une borne qui répond)")
             return
         # On / off: when the planning changes its mind; a charge going on that it does not want is stopped further down
         if want != state["want"]:

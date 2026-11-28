@@ -606,6 +606,38 @@ class GapTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PlugInTests(unittest.IsolatedAsyncioTestCase):
+    async def test_an_ocpp_wallbox_plugged_in_without_a_charge_now_is_started_then_paused(self):
+        # A Wallbox (OCPP) waits for the order to start: plugged in, the planning waiting, its charge is started at its lowest
+        # current, paused at the next minute (the car sees a pause, not a silent station), then started when the planning charges
+        h = Harness(FakeWallbox(status="Available", current=16))
+        await h.tick(planning("wait"))
+        h.station.status = "Preparing"
+        await h.tick(planning("wait"), minutes=1)
+        self.assertEqual(h.station.sent(), ["6 A", "start"])
+        self.assertEqual(h.station.status, "Charging")
+        await h.tick(planning("wait"), minutes=2)
+        self.assertEqual(h.station.sent(), ["6 A", "start", "stop"])
+        # Paused (SuspendedEVSE for the real Pulsar, Finishing for this fake one): a status it starts from
+        self.assertIn(h.station.status, ("SuspendedEVSE", "Finishing"))
+        await h.tick(planning("wait"), minutes=3)
+        await h.tick(planning("wait"), minutes=4)
+        self.assertEqual(h.station.sent(), ["6 A", "start", "stop"])
+        await h.tick(planning("charge"), minutes=5)
+        self.assertEqual(h.station.sent()[-1], "start")
+        self.assertEqual(h.station.status, "Charging")
+
+
+    def test_a_car_plugged_in_is_seen_at_once_by_its_status(self):
+        # The status of the station changes: the plug-in seen right then (not at the next minute), once; the unplugging too
+        h = Harness(FakeWallbox(status="Available", current=16))
+        self.assertFalse(h.control.watch_plugs(NOW))
+        h.station.status = "Preparing"
+        self.assertTrue(h.control.watch_plugs(NOW + timedelta(seconds=5)))
+        self.assertFalse(h.control.watch_plugs(NOW + timedelta(seconds=6)))
+        self.assertIn("branchée", h.commands())
+        h.station.status = "Available"
+        self.assertFalse(h.control.watch_plugs(NOW + timedelta(minutes=1)))
+
     """A car plugged in outside the planning: the station starting by itself is stopped, the planning asked again."""
 
     def waiting(self):

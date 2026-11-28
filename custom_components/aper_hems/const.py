@@ -17,6 +17,8 @@ CONF_CONSUMERS = "consumers"
 CONF_SUBTRACT_ENTITIES = "subtract_entities"
 # Entities added to a consumer (a group: power sensors or energy counters, mixed freely with the main one)
 CONF_ADD_ENTITIES = "add_entities"
+# A car plugged in: the planning asked again this long after, once the site knows it (the devices are sent within 10 s)
+PLUG_PLANNING_SECONDS = 12
 CONF_CONSUMER_POWER_ENTITY = "consumer_power_entity"
 
 # Solar production forecast: the solar fields (one per roof side), each with the sensors of Open-Meteo Solar Forecast (or
