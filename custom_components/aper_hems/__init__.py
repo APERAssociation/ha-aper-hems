@@ -22,6 +22,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.start import async_at_started
+from homeassistant.loader import async_get_integration
 from homeassistant.helpers.event import (async_call_later, async_track_state_change_event, async_track_time_change,
                                          async_track_time_interval)
 from homeassistant.util import dt as dt_util
@@ -431,7 +432,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     api_key = entry.data[CONF_API_KEY]
 
     session = async_get_clientsession(hass)
-    headers = {"Authorization": f"Bearer {api_key}"}
+    # The version of the plugin with each request: the admins see which member runs which version
+    version = str((await async_get_integration(hass, DOMAIN)).version or "")
+    headers = {"Authorization": f"Bearer {api_key}", "X-Aper-Plugin": version}
 
     async def _get_weather(start: datetime, end: datetime) -> list[dict]:
         """Weather at the home from Open-Meteo, per quarter of an hour. Without it the measurements are still sent.
@@ -1632,7 +1635,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
     # The statuses read once Home Assistant has started (the entities of the stations are there), or now if it already runs
     async def _ha_started(_hass: HomeAssistant) -> None:
-        _stations_log("Démarrage", "Home Assistant démarre (ou le plugin est rechargé)")
+        _stations_log("Démarrage", f"Home Assistant démarre (ou le plugin est rechargé), plugin {version}")
 
     entry.async_on_unload(async_at_started(hass, _ha_started))
 
