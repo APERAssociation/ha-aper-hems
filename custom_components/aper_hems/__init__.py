@@ -18,8 +18,10 @@ from homeassistant.components import persistent_notification
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.history import state_changes_during_period
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.event import (async_call_later, async_track_state_change_event, async_track_time_change,
                                          async_track_time_interval)
 from homeassistant.util import dt as dt_util
@@ -1609,6 +1611,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     entry.async_on_unload(async_track_time_interval(hass, _send_data, interval_td))
     entry.async_on_unload(async_track_time_interval(hass, _backfill, timedelta(hours=BACKFILL_INTERVAL_HOURS)))
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+
+    # Home Assistant that stops and starts again, in the log of the site with the status of each station: a charge cut around a
+    # restart is then understood (was it already paused before the stop, or found paused at the start?)
+    def _stations_log(action: str, reason: str) -> None:
+        stations = entry.options.get(CONF_CHARGERS, [])
+        if not stations:
+            _hems_log("ha", action, reason, device="Home Assistant")
+        for charger in stations:
+            _hems_log("ha", action, reason, device=charger[CONF_NAME],
+                      status=_read_state(charger.get(CONF_CHARGER_PLUGGED_ENTITY)) or "inconnu",
+                      currentA=_read_number(charger.get(CONF_CHARGER_CURRENT_ENTITY)))
+
+    async def _ha_stops(_event: Event) -> None:
+        _stations_log("Arrêt", "Home Assistant s'arrête")
+        # Sent right away: the minute of the next sending will not come
+        await _send_hems_logs()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _ha_stops))
+
+    # The statuses read once Home Assistant has started (the entities of the stations are there), or now if it already runs
+    async def _ha_started(_hass: HomeAssistant) -> None:
+        _stations_log("Démarrage", "Home Assistant démarre (ou le plugin est rechargé)")
+
+    entry.async_on_unload(async_at_started(hass, _ha_started))
 
     async def _delayed_start():
         await _planning_tick()
