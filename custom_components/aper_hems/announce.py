@@ -90,3 +90,59 @@ def next_charge_message(data: dict | None, now: datetime, local: Callable[[datet
         message += f", environ {kwh:.0f} kWh" if kwh >= 10 else f", environ {kwh:.1f} kWh".replace(".", ",")
     message += " au soleil." if sun else "."
     return title, message
+
+
+def charged_message(car: str | None, soc: float | None, target: float | None, started: datetime, ended: datetime,
+                    done: bool, local: Callable[[datetime], datetime]) -> tuple[str, str] | None:
+    """(title, message) of a charge that is over: the car asks for nothing more (done), or it reached the level wanted in the
+    Cockpit (target); None for a pause (a cloud, a price waited for: neither)."""
+    reached = soc is not None and target is not None and soc >= target - 1
+    if not done and not reached:
+        return None
+    car = car or "La voiture"
+    level = f" à {soc:.0f} %" if soc is not None else ""
+    begin, end = local(started), local(ended)
+    span = f"de {begin:%H:%M} à {end:%H:%M}" if begin.date() == end.date() else f"de {begin:%d.%m %H:%M} à {end:%d.%m %H:%M}"
+    why = "" if reached else " : elle ne demande plus d'énergie"
+    return f"APER HEMS · {car} chargée", f"{car} a fini de charger{level}{why}. Recharge {span}."
+
+# The modes of the charge, as in the Cockpit ("Comment la charger ?"), in the order of the buttons: the first three are the only
+# ones an Android phone shows, with the price
+MODES = {"immediate": "Tout de suite", "best_price": "Au meilleur prix", "solar_first": "Surtout au soleil",
+         "solar_only": "Seulement au soleil"}
+MODE_ACTION = "APER_HEMS_MODE_"
+# The button that opens a field to type the highest price: Android only offers a field on an action named REPLY
+PRICE_ACTION = "REPLY"
+
+
+def price_words(max_price_ct: float | None) -> str:
+    """The highest grid price in words: "27,5 ct" or "sans limite"."""
+    if max_price_ct is None:
+        return "sans limite"
+    return f"{max_price_ct:g} ct".replace(".", ",")
+
+
+def charge_actions(mode: str | None, max_price_ct: float | None) -> list[dict]:
+    """The buttons of the alert: the other modes, and the highest price (the current one in its title and in the field's hint:
+    the app cannot fill the field itself); not for "Tout de suite", which has no price."""
+    actions = [{"action": MODE_ACTION + key, "title": label} for key, label in MODES.items() if key != mode][:2]
+    if mode != "immediate":
+        now = price_words(max_price_ct)
+        actions.append({"action": PRICE_ACTION, "title": f"Prix max ({now})…", "behavior": "textInput",
+                        "textInputButtonTitle": "Enregistrer",
+                        "textInputPlaceholder": f"Actuel : {now}. En ct/kWh, 0 = sans limite"})
+    actions += [{"action": MODE_ACTION + key, "title": label} for key, label in MODES.items()
+                if key != mode and MODE_ACTION + key not in [a["action"] for a in actions]]
+    return actions
+
+
+def parse_price(text: str | None) -> float | None:
+    """The highest price typed in the field, in ct/kWh: None = without limit ("0", "sans limite", "aucun"); ValueError when it
+    is not one (or not between 0 and 100)."""
+    words = (text or "").strip().lower().replace("ct/kwh", "").replace("ct", "").replace(",", ".").strip()
+    if words in ("0", "sans limite", "sans", "aucun", "aucune", "illimité", "auto"):
+        return None
+    value = float(words)
+    if not 0 < value <= 100:
+        raise ValueError(words)
+    return round(value, 1)

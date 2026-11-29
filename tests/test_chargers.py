@@ -606,6 +606,27 @@ class GapTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PlugInTests(unittest.IsolatedAsyncioTestCase):
+    def test_a_charge_over_is_seen_once_until_the_car_is_unplugged(self):
+        # Charging, then the car asks for nothing more (SuspendedEV): over 5 minutes after the last minute it charged, said once
+        h = Harness(FakeWallbox(status="Charging", current=16))
+        control = h.control
+        self.assertEqual(control.watch_ends(NOW), [])
+        h.station.status = "SuspendedEV"
+        self.assertEqual(control.watch_ends(NOW + timedelta(minutes=4)), [])
+        over = control.watch_ends(NOW + timedelta(minutes=5))
+        self.assertEqual(over, [("Wallbox", True, NOW, NOW)])
+        control.told_end("Wallbox")
+        self.assertEqual(control.watch_ends(NOW + timedelta(minutes=6)), [])
+        # Unplugged, plugged in again and paused by the HEMS (SuspendedEVSE): over but not done (the caller looks at its level)
+        h.station.status = "Available"
+        control.watch_ends(NOW + timedelta(minutes=7))
+        h.station.status = "Charging"
+        control.watch_ends(NOW + timedelta(minutes=8))
+        h.station.status = "SuspendedEVSE"
+        self.assertEqual(control.watch_ends(NOW + timedelta(minutes=13)), [("Wallbox", False, NOW + timedelta(minutes=8),
+                                                                           NOW + timedelta(minutes=8))])
+
+
     async def test_an_ocpp_wallbox_plugged_in_without_a_charge_now_is_started_then_paused(self):
         # A Wallbox (OCPP) waits for the order to start: plugged in, the planning waiting, its charge is started at its lowest
         # current, paused at the next minute (the car sees a pause, not a silent station), then started when the planning charges

@@ -19,7 +19,8 @@ if "aper_hems" not in sys.modules:
     package.__path__ = [str(PACKAGE)]
     sys.modules["aper_hems"] = package
 
-from aper_hems.announce import next_charge_message, read_state, says_plugged  # noqa: E402
+from aper_hems.announce import (charge_actions, charged_message, next_charge_message, parse_price, read_state,  # noqa: E402
+                                says_plugged)
 
 # The states of the car integrations (Tesla, Audi / VW, BMW, Renault, Ford, a plug sensor…): the same table in the tests of
 # the site (VehicleServiceTests.ReadState_UnderstandsTheCarIntegrations)
@@ -110,6 +111,42 @@ class AnnounceTests(unittest.TestCase):
             self.assertEqual(read_state(state), expected, state)
             self.assertEqual(says_plugged(state), expected in ("plugged", "charging"), state)
         self.assertFalse(says_plugged(None))
+
+    def test_the_buttons_change_the_mode_and_show_the_current_price(self):
+        # "Au meilleur prix" at 27.5 ct: the other modes, the price with its current value in the title and the field's hint
+        actions = charge_actions("best_price", 27.5)
+        titles = [a["title"] for a in actions]
+        self.assertEqual(titles, ["Tout de suite", "Surtout au soleil", "Prix max (27,5 ct)…", "Seulement au soleil"])
+        price = actions[2]
+        self.assertEqual(price["action"], "REPLY")
+        self.assertEqual(price["behavior"], "textInput")
+        self.assertIn("Actuel : 27,5 ct", price["textInputPlaceholder"])
+        self.assertEqual(actions[0]["action"], "APER_HEMS_MODE_immediate")
+        # Without limit; and "Tout de suite" has no price
+        self.assertIn("Prix max (sans limite)…", [a["title"] for a in charge_actions("solar_first", None)])
+        self.assertNotIn("REPLY", [a["action"] for a in charge_actions("immediate", 20)])
+
+    def test_reads_the_price_typed(self):
+        self.assertEqual(parse_price("22"), 22)
+        self.assertEqual(parse_price(" 18,5 ct "), 18.5)
+        self.assertEqual(parse_price("25 ct/kWh"), 25)
+        self.assertIsNone(parse_price("0"))
+        self.assertIsNone(parse_price("Sans limite"))
+        for wrong in ("beaucoup", "", "150", "-3"):
+            with self.assertRaises(ValueError, msg=wrong):
+                parse_price(wrong)
+
+    def test_says_a_charge_is_over_not_a_pause(self):
+        start, end = datetime(2026, 11, 29, 21, 0, tzinfo=timezone.utc), datetime(2026, 11, 30, 0, 30, tzinfo=timezone.utc)
+        # Reached the level wanted in the Cockpit
+        title, message = charged_message("Audi Q4", 80, 80, start, end, False, local)
+        self.assertEqual(title, "APER HEMS · Audi Q4 chargée")
+        self.assertEqual(message, "Audi Q4 a fini de charger à 80 %. Recharge de 29.11 22:00 à 30.11 01:30.")
+        # The car asks for nothing more (its own limit)
+        _, message = charged_message("Audi Q4", 70, 100, start, start + timedelta(hours=1), True, local)
+        self.assertEqual(message, "Audi Q4 a fini de charger à 70 % : elle ne demande plus d'énergie. Recharge de 22:00 à 23:00.")
+        # A pause: under its level and still asking
+        self.assertIsNone(charged_message("Audi Q4", 55, 80, start, end, False, local))
 
 
 if __name__ == "__main__":

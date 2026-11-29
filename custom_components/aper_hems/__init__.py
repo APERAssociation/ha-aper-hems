@@ -25,7 +25,8 @@ from homeassistant.helpers.event import (async_call_later, async_track_state_cha
 from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
-from .announce import next_charge_message, says_plugged
+from .announce import (MODE_ACTION, MODES, PRICE_ACTION, charge_actions, charged_message, next_charge_message, parse_price,
+                       price_words, says_plugged)
 from . import drivers
 from .drivers.check import run_check
 from .drivers.control import ChargerControl
@@ -61,6 +62,7 @@ from .const import (
     PHASES_MONO,
     PHASES_SWITCHABLE,
     PLANNING_API_URL,
+    CHARGE_SETTINGS_API_URL,
     CONF_BATTERIES,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_LEVEL_ENTITY,
@@ -1219,6 +1221,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             plugged = await charger_control.tick(planning["data"], now, bool(chargers_control[CONF_CHARGERS_CONTROL_TEST]))
         if plugged:
             _plugged_in(now)
+        await _tell_ends(now)
+
+    async def _tell_ends(now) -> None:
+        """A charge that is over, the car still plugged in: the phones told, once until it is unplugged (not for a pause)."""
+        if testing["on"]:
+            return
+        data = planning["data"] or {}
+        stations = entry.options.get(CONF_CHARGERS, [])
+        for name, done, started, ended in charger_control.watch_ends(now):
+            car = data.get("carName") if data.get("chargerName") == name or len(stations) == 1 else None
+            soc = None
+            entity = next((c.get(CONF_CAR_SOC_ENTITY) for c in entry.options.get(CONF_CARS, []) if c.get(CONF_NAME) == car), None)
+            state = hass.states.get(entity) if entity else None
+            try:
+                soc = float(state.state) if state is not None else None
+            except (TypeError, ValueError):
+                soc = None
+            said = charged_message(car, soc, data.get("carTargetSoc") if car else None, started, ended, done, dt_util.as_local)
+            if said is not None:
+                charger_control.told_end(name)
+                await _push(*said)
 
     def _plugged_in(now) -> None:
         """A car just plugged in: the planning asked again once the site knows it (the devices are sent within 10 s), the station
@@ -1226,6 +1249,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         failed), and the phones told when it will charge."""
         planning["quarter"] = None
         announce["since"] = now
+        announce["note"] = None
         async_call_later(hass, PLUG_PLANNING_SECONDS, _planning_tick)
 
     @callback
@@ -1276,7 +1300,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     # PLUG_PLANNING_SECONDS after it at least, by the clock of Home Assistant, not the site's) and that
     # car says it is plugged in (its data may come later than the station's: waited 5 minutes at most); forgotten after 5
     # minutes without such a planning
-    announce = {"since": None, "said": None}
+    announce = {"since": None, "said": None, "note": None, "sent": None}
 
     async def _announce() -> None:
         since = announce["since"]
@@ -1296,18 +1320,77 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         said = next_charge_message(planning["data"], now, dt_util.as_local)
         if said is not None:
             announce["said"] = (car, now)
-            await _push(*said)
+            title, message = said
+            if announce["note"]:
+                message = f"{announce['note']} {message}"
+                announce["note"] = None
+            data = planning["data"] or {}
+            mode = data.get("carMode")
+            if mode in MODES:
+                message += f" Mode : {MODES[mode]}" + ("" if mode == "immediate" else f", prix max. {price_words(data.get('carMaxPriceCt'))}") + "."
+            announce["sent"] = now
+            await _push(title, message, charge_actions(mode, data.get("carMaxPriceCt")) if mode in MODES else None)
 
-    async def _push(title: str, message: str) -> None:
-        """In Home Assistant, and on every phone of its app (the notify services mobile_app_…)."""
+    async def _push(title: str, message: str, actions: list[dict] | None = None) -> None:
+        """In Home Assistant, and on every phone of its app (the notify services mobile_app_…), with the buttons that change
+        the settings of the charge (actions) on the phones."""
         persistent_notification.async_create(hass, message, title, f"{DOMAIN}_next_charge")
+        payload = {"title": title, "message": message}
+        if actions:
+            payload["data"] = {"actions": actions, "tag": f"{DOMAIN}_next_charge"}
         for service in hass.services.async_services().get("notify", {}):
             if not service.startswith("mobile_app_"):
                 continue
             try:
-                await hass.services.async_call("notify", service, {"title": title, "message": message}, blocking=False)
+                await hass.services.async_call("notify", service, payload, blocking=False)
             except Exception as err:  # noqa: BLE001 - one phone not reached must not stop the others
                 _LOGGER.warning("Alert of the next charge not sent to %s: %s", service, err)
+
+    async def _change_charge(mode: str, max_price_ct: float | None, note: str) -> None:
+        """The mode and the highest price of the charge sent to the site (for all the cars, as in the Cockpit), then the planning
+        asked again and the alert sent again with what it now plans."""
+        try:
+            async with session.put(CHARGE_SETTINGS_API_URL, json={"mode": mode, "maxPriceCt": max_price_ct}, headers=headers,
+                                   timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                if resp.status != 200:
+                    await _push("APER HEMS", f"Le réglage de la recharge n'a pas été enregistré (HTTP {resp.status}).")
+                    return
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as err:
+            await _push("APER HEMS", f"Le réglage de la recharge n'a pas été enregistré ({type(err).__name__}).")
+            return
+        now = dt_util.utcnow()
+        # The planning made again with it, the alert sent once it is received (asked for after this time)
+        announce["since"] = now - timedelta(seconds=PLUG_PLANNING_SECONDS)
+        announce["note"] = note
+        planning["quarter"] = None
+        await _planning_tick()
+
+    @callback
+    def _notification_action(event: Event) -> None:
+        # A button of the alert of a car plugged in; the field of the price (REPLY: the only name Android allows for a field,
+        # other apps may use it: only within 30 minutes after our alert)
+        action = event.data.get("action") or ""
+        data = planning["data"] or {}
+        mode = data.get("carMode") if data.get("carMode") in MODES else "solar_first"
+        price = data.get("carMaxPriceCt")
+        if action.startswith(MODE_ACTION) and action[len(MODE_ACTION):] in MODES:
+            chosen = action[len(MODE_ACTION):]
+            hass.async_create_task(_change_charge(chosen, price, f"Réglage changé : {MODES[chosen]}."))
+            return
+        sent = announce["sent"]
+        if action != PRICE_ACTION or sent is None or dt_util.utcnow() - sent > timedelta(minutes=30):
+            return
+        text = event.data.get("reply_text") or event.data.get("textInput") or ""
+        try:
+            typed = parse_price(text)
+        except ValueError:
+            hass.async_create_task(_push("APER HEMS", f"« {text} » n'est pas un prix : tapez-le en ct/kWh, par exemple 22, ou 0 pour sans limite."))
+            return
+        hass.async_create_task(_change_charge(mode, typed, f"Prix max. changé : {price_words(typed)}."))
+
+    entry.async_on_unload(hass.bus.async_listen("mobile_app_notification_action", _notification_action))
 
     # The test of a station (action aper_hems.test_charger): the real station driven step by step, the report in a
     # notification; the control waits meanwhile

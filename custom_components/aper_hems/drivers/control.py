@@ -81,6 +81,8 @@ class ChargerControl:
         self.stations: dict[str, dict] = {}
         # By station, whether the car was unplugged at the last look, and when it was plugged in (whatever the planning names)
         self.plugs: dict[str, dict] = {}
+        # The charge of each station since the car was plugged in, for the alert of a charge that is over
+        self.ends: dict[str, dict] = {}
         # Whether the battery of the house is far enough ahead of the planning to give to a car charging on the sun
         self.battery_ahead = False
 
@@ -188,6 +190,34 @@ class ChargerControl:
     def any_plugged(self) -> bool:
         """Whether a station has a car plugged into it, as last seen."""
         return any(plug.get("unplugged") is False for plug in self.plugs.values())
+
+    def watch_ends(self, now: datetime) -> list[tuple[str, bool, datetime, datetime]]:
+        """The stations whose charge is over: it charged since the car was plugged in, no longer for DONE_AFTER_MINUTES, the car
+        still plugged in; (name, whether the car asks for nothing more (full, or its own limit), start, end of the charge). Once a
+        car plugged in; whether it is over (and not a pause: a cloud, a price waited for) is the caller's to say."""
+        over = []
+        for charger in self.chargers:
+            name = charger.get(CONF_NAME)
+            driver = self.driver_factory(self.hass, charger, charger.get(CONF_CHARGER_BRAND))
+            if driver is None or driver.status() is None:
+                continue
+            end = self.ends.setdefault(name, {"started": None, "last_run": None, "told": False})
+            if driver.is_unplugged():
+                end.update(started=None, last_run=None, told=False)
+                continue
+            if driver.is_running():
+                end["started"] = end["started"] or now
+                end["last_run"] = now
+                continue
+            if (not end["told"] and end["last_run"] is not None
+                    and now - end["last_run"] >= timedelta(minutes=DONE_AFTER_MINUTES)):
+                over.append((name, driver.is_done(), end["started"], end["last_run"]))
+        return over
+
+    def told_end(self, name: str) -> None:
+        """The end of the charge of this station told: not again until the car is unplugged."""
+        if name in self.ends:
+            self.ends[name]["told"] = True
 
     def watch_plugs(self, now: datetime) -> bool:
         """Only whether a car was just plugged in (the stations not driven: the alert of the next charge all the same)."""

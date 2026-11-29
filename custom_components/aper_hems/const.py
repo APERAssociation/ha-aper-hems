@@ -201,6 +201,8 @@ DEVICES_HEARTBEAT_SECONDS = 300
 # The planning of the HEMS by quarter of an hour (today and tomorrow), fetched at the start of each quarter of an hour with the
 # values of that moment (the best plan for the real conditions: the level of the battery, the sun and the house then)
 PLANNING_API_URL = f"{API_BASE_URL}/api/energydata/planning?days=2"
+# The mode and the highest grid price of the charge, changed from the buttons of the alert of a car plugged in
+CHARGE_SETTINGS_API_URL = f"{API_BASE_URL}/api/energydata/chargesettings"
 # The log of the HEMS: what the plugin commanded (stations, battery), why, and the figures of that moment, sent every minute
 # (kept 5 days on the site, for the admins); at most this many waiting when the site does not answer
 LOGS_API_URL = f"{API_BASE_URL}/api/energydata/logs"
