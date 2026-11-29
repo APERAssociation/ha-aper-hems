@@ -131,11 +131,24 @@ def day_words(moment: datetime, now: datetime, local: Callable[[datetime], datet
     return f"{day} {at:%H:%M}"
 
 
-def option_words(option: dict | None) -> str:
-    """What a mode would give by the departure, for the title of its button: " · ≈ 3,20 CHF", " · pas prête, 50 %"."""
+def option_words(option: dict | None, chosen: str | None = "auto", target: float | None = None, now: datetime | None = None,
+                 local: Callable[[datetime], datetime] | None = None) -> str:
+    """What a mode would give, for the title of its button: in "Auto" (chosen), by the departure (" · ≈ 3,20 CHF",
+    " · pas prête, 50 %"); otherwise the whole charge, the modes going on after the departure (" · 90 % à 15:30, ≈ 0,83 CHF",
+    " · 54 %, gratuit")."""
     if not option:
         return ""
     parts = []
+    if chosen != "auto":
+        ready = parse_time(option.get("readyAt"))
+        if ready is not None and target is not None and now is not None and local is not None:
+            parts.append(f"{target:.0f} % {day_words(ready, now, local)}")
+        elif target is not None and float(option.get("socEnd") or 0) < target - 1:
+            parts.append(f"{float(option.get('socEnd') or 0):.0f} %")
+        cost = option.get("totalCostChf")
+        if cost is not None:
+            parts.append("gratuit" if cost < 0.005 else f"≈ {cost:.2f} CHF".replace(".", ","))
+        return " · " + ", ".join(parts) if parts else ""
     if not option.get("ready", True):
         parts.append(f"pas prête, {float(option.get('socAtDeparture') or 0):.0f} %")
     cost = option.get("costChf")
@@ -181,7 +194,8 @@ def charge_actions(mode: str | None, max_price_ct: float | None, options: dict |
             if at is None or now is None or local is None:
                 continue
             label = f"Auto, départ {day_words(at, now, local)}"
-        actions.append({"action": MODE_ACTION + key, "title": label + option_words(by_mode.get(key))})
+        actions.append({"action": MODE_ACTION + key, "title": label + option_words(by_mode.get(key), mode, (options or {}).get("targetSoc"),
+                                                                                    now, local)})
     return actions
 
 

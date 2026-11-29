@@ -131,15 +131,21 @@ class AnnounceTests(unittest.TestCase):
     def test_each_mode_has_its_alert_with_what_the_others_would_give(self):
         # Saturday 18:00: the departure learned is Sunday 7:20, the other habit 13:00
         options = {"departure": {"at": "2026-11-29T06:20:00Z", "source": "habit", "others": ["2026-11-29T12:00:00Z"]},
-                   "modes": [{"mode": "solar_only", "ready": False, "socAtDeparture": 50, "costChf": 0},
-                             {"mode": "solar_first", "ready": False, "socAtDeparture": 61, "costChf": 2.1},
-                             {"mode": "best_price", "ready": True, "costChf": 3.2},
-                             {"mode": "immediate", "ready": True, "costChf": 7.9},
-                             {"mode": "auto", "ready": True, "costChf": 3.2}]}
+                   "targetSoc": 80,
+                   "modes": [{"mode": "solar_only", "ready": False, "socAtDeparture": 50, "costChf": 0, "socEnd": 54, "totalCostChf": 0},
+                             {"mode": "solar_first", "ready": False, "socAtDeparture": 61, "costChf": 2.1,
+                              "readyAt": "2026-11-29T14:30:00Z", "socEnd": 80, "totalCostChf": 0.83},
+                             {"mode": "best_price", "ready": True, "costChf": 3.2, "readyAt": "2026-11-29T03:15:00Z", "socEnd": 80,
+                              "totalCostChf": 3.2},
+                             {"mode": "immediate", "ready": True, "costChf": 7.9, "readyAt": "2026-11-28T19:00:00Z", "socEnd": 80,
+                              "totalCostChf": 7.9},
+                             {"mode": "auto", "ready": True, "costChf": 3.2, "readyAt": "2026-11-29T03:15:00Z", "socEnd": 80,
+                              "totalCostChf": 3.2}]}
+        # Another mode chosen: the whole charge of each (it goes on after the departure), when it reaches 80 % or how far it goes
         titles = [a["title"] for a in charge_actions("best_price", 27.5, options, NOW, local)]
-        self.assertEqual(titles, ["Prix max (27,5 ct)…", "Seulement au soleil · pas prête, 50 %, gratuit",
-                                  "Surtout au soleil · pas prête, 61 %, ≈ 2,10 CHF", "Tout de suite · ≈ 7,90 CHF",
-                                  "Auto, départ demain 07:20 · ≈ 3,20 CHF"])
+        self.assertEqual(titles, ["Prix max (27,5 ct)…", "Seulement au soleil · 54 %, gratuit",
+                                  "Surtout au soleil · 80 % demain 15:30, ≈ 0,83 CHF", "Tout de suite · 80 % aujourd'hui 20:00, ≈ 7,90 CHF",
+                                  "Auto, départ demain 07:20 · 80 % demain 04:15, ≈ 3,20 CHF"])
         # "Auto": another time, the other habit, then the modes
         auto = charge_actions("auto", None, options, NOW, local)
         self.assertEqual([a["title"] for a in auto][:3], ["Autre heure…", "Demain 13:00", "Seulement au soleil · pas prête, 50 %, gratuit"])
