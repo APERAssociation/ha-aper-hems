@@ -498,7 +498,7 @@ class ChargerControl:
         going on: started by the planning, or on the sun before), stopped once it has been under it for SUN_STOP_MINUTES. In
         "Solaire d'abord" with the house's base load (solarMinimum: the car under its level wanted), the sun above the base load
         instead of the surplus (its lowest current kept, the rest bought)."""
-        if planned or data.get("carMode") not in ("solar_first", "solar_only", "best_price") or driver.is_unplugged():
+        if planned or data.get("carMode") not in ("solar_first", "solar_only", "best_price", "auto") or driver.is_unplugged():
             state.update(sun=False, sun_since=None, sun_low_since=None, sun_phases=None, sun_phases_since=None, sun_floor=False)
             return False
         low = int(charger.get(CONF_CHARGER_MIN_CURRENT, DEFAULT_MIN_CURRENT))

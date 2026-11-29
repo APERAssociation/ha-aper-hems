@@ -19,8 +19,8 @@ if "aper_hems" not in sys.modules:
     package.__path__ = [str(PACKAGE)]
     sys.modules["aper_hems"] = package
 
-from aper_hems.announce import (charge_actions, charged_message, next_charge_message, parse_price, read_state,  # noqa: E402
-                                says_plugged)
+from aper_hems.announce import (auto_message, charge_actions, charged_message, next_charge_message,  # noqa: E402
+                                parse_departure, parse_price, read_state, says_plugged)
 
 # The states of the car integrations (Tesla, Audi / VW, BMW, Renault, Ford, a plug sensor…): the same table in the tests of
 # the site (VehicleServiceTests.ReadState_UnderstandsTheCarIntegrations)
@@ -113,18 +113,55 @@ class AnnounceTests(unittest.TestCase):
         self.assertFalse(says_plugged(None))
 
     def test_the_buttons_change_the_mode_and_show_the_current_price(self):
-        # "Au meilleur prix" at 27.5 ct: the other modes, the price with its current value in the title and the field's hint
+        # "Au meilleur prix" at 27.5 ct: the price first (its current value in the title and the field's hint), then the other modes
+        # in the order of the Cockpit; "Auto" only with a departure known
         actions = charge_actions("best_price", 27.5)
         titles = [a["title"] for a in actions]
-        self.assertEqual(titles, ["Tout de suite", "Surtout au soleil", "Prix max (27,5 ct)…", "Seulement au soleil"])
-        price = actions[2]
+        self.assertEqual(titles, ["Prix max (27,5 ct)…", "Seulement au soleil", "Surtout au soleil", "Tout de suite"])
+        price = actions[0]
         self.assertEqual(price["action"], "REPLY")
         self.assertEqual(price["behavior"], "textInput")
         self.assertIn("Actuel : 27,5 ct", price["textInputPlaceholder"])
-        self.assertEqual(actions[0]["action"], "APER_HEMS_MODE_immediate")
-        # Without limit; and "Tout de suite" has no price
+        self.assertEqual(actions[1]["action"], "APER_HEMS_MODE_solar_only")
+        # Without limit; and "Tout de suite" and "Seulement au soleil" have no price
         self.assertIn("Prix max (sans limite)…", [a["title"] for a in charge_actions("solar_first", None)])
         self.assertNotIn("REPLY", [a["action"] for a in charge_actions("immediate", 20)])
+        self.assertNotIn("REPLY", [a["action"] for a in charge_actions("solar_only", 20)])
+
+    def test_each_mode_has_its_alert_with_what_the_others_would_give(self):
+        # Saturday 18:00: the departure learned is Sunday 7:20, the other habit 13:00
+        options = {"departure": {"at": "2026-11-29T06:20:00Z", "source": "habit", "others": ["2026-11-29T12:00:00Z"]},
+                   "modes": [{"mode": "solar_only", "ready": False, "socAtDeparture": 50, "costChf": 0},
+                             {"mode": "solar_first", "ready": False, "socAtDeparture": 61, "costChf": 2.1},
+                             {"mode": "best_price", "ready": True, "costChf": 3.2},
+                             {"mode": "immediate", "ready": True, "costChf": 7.9},
+                             {"mode": "auto", "ready": True, "costChf": 3.2}]}
+        titles = [a["title"] for a in charge_actions("best_price", 27.5, options, NOW, local)]
+        self.assertEqual(titles, ["Prix max (27,5 ct)…", "Seulement au soleil · pas prête, 50 %, gratuit",
+                                  "Surtout au soleil · pas prête, 61 %, ≈ 2,10 CHF", "Tout de suite · ≈ 7,90 CHF",
+                                  "Auto, départ demain 07:20 · ≈ 3,20 CHF"])
+        # "Auto": another time, the other habit, then the modes
+        auto = charge_actions("auto", None, options, NOW, local)
+        self.assertEqual([a["title"] for a in auto][:3], ["Autre heure…", "Demain 13:00", "Seulement au soleil · pas prête, 50 %, gratuit"])
+        self.assertEqual(auto[1]["action"], "APER_HEMS_DEP_2026-11-29T12:00:00Z")
+        title, message = auto_message("Audi Q4", options, "Audi Q4 est branchée. Recharge prévue demain à 02:00 jusqu'à 04:15, environ 25 kWh.",
+                                      NOW, local)
+        self.assertEqual(title, "APER HEMS · Audi Q4 branchée · départ demain 07:20 ?")
+        self.assertEqual(message, "Prête demain 07:20 au coût le plus bas (≈ 3,20 CHF). Recharge prévue demain à 02:00 jusqu'à 04:15, "
+                                  "environ 25 kWh. Rien à faire si c'est juste.")
+
+    def test_reads_the_departure_typed(self):
+        # Saturday 28 November 2026, 18:00 Swiss time
+        now = local(NOW)
+        self.assertEqual(parse_departure("6:45", now), now.replace(day=29, hour=6, minute=45))
+        self.assertEqual(parse_departure("19h", now), now.replace(hour=19, minute=0))
+        self.assertEqual(parse_departure("6 h 45", now), now.replace(day=29, hour=6, minute=45))
+        self.assertEqual(parse_departure("demain 7h", now), now.replace(day=29, hour=7, minute=0))
+        self.assertEqual(parse_departure("lundi 8h", now), now.replace(day=30, hour=8, minute=0))
+        self.assertEqual(parse_departure("samedi 7h", now), now.replace(day=28, hour=7) + timedelta(days=7))
+        for wrong in ("bientôt", "", "25h", "mardoi 8h"):
+            with self.assertRaises(ValueError, msg=wrong):
+                parse_departure(wrong, now)
 
     def test_reads_the_price_typed(self):
         self.assertEqual(parse_price("22"), 22)

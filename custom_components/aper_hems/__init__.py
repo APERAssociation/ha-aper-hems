@@ -25,8 +25,8 @@ from homeassistant.helpers.event import (async_call_later, async_track_state_cha
 from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
-from .announce import (MODE_ACTION, MODES, PRICE_ACTION, charge_actions, charged_message, next_charge_message, parse_price,
-                       price_words, says_plugged)
+from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, auto_message, charge_actions, charged_message, day_words,
+                       next_charge_message, parse_departure, parse_price, price_words, says_plugged)
 from . import drivers
 from .drivers.check import run_check
 from .drivers.control import ChargerControl
@@ -63,6 +63,8 @@ from .const import (
     PHASES_SWITCHABLE,
     PLANNING_API_URL,
     CHARGE_SETTINGS_API_URL,
+    CHARGE_OPTIONS_API_URL,
+    DEPARTURE_API_URL,
     CONF_BATTERIES,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_LEVEL_ENTITY,
@@ -1300,7 +1302,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     # PLUG_PLANNING_SECONDS after it at least, by the clock of Home Assistant, not the site's) and that
     # car says it is plugged in (its data may come later than the station's: waited 5 minutes at most); forgotten after 5
     # minutes without such a planning
-    announce = {"since": None, "said": None, "note": None, "sent": None}
+    announce = {"since": None, "said": None, "note": None, "sent": None, "reply": "price", "car": None}
 
     async def _announce() -> None:
         since = announce["since"]
@@ -1326,10 +1328,51 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                 announce["note"] = None
             data = planning["data"] or {}
             mode = data.get("carMode")
-            if mode in MODES:
+            # What each mode would give by the departure (the titles of the buttons; "Auto": its departure)
+            options = await _charge_options(car)
+            if mode == "auto" and options:
+                title, message = auto_message(car, options, said[1], now, dt_util.as_local)
+                if announce.get("note_shown"):
+                    message = f"{announce['note_shown']} {message}"
+            elif mode in MODES:
                 message += f" Mode : {MODES[mode]}" + ("" if mode == "immediate" else f", prix max. {price_words(data.get('carMaxPriceCt'))}") + "."
+            announce["note_shown"] = None
             announce["sent"] = now
-            await _push(title, message, charge_actions(mode, data.get("carMaxPriceCt")) if mode in MODES else None)
+            announce["reply"] = "departure" if mode == "auto" else "price"
+            announce["car"] = car
+            await _push(title, message, charge_actions(mode, data.get("carMaxPriceCt"), options, now, dt_util.as_local)
+                        if mode in MODES else None)
+
+    async def _charge_options(car: str | None) -> dict | None:
+        """What each mode would give the car plugged in by its next departure (None when the site does not answer)."""
+        try:
+            async with session.get(CHARGE_OPTIONS_API_URL, params={"car": car} if car else None, headers=headers,
+                                   timeout=aiohttp.ClientTimeout(total=30)) as resp:
+                return await resp.json() if resp.status == 200 else None
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+            return None
+
+    async def _change_departure(car: str | None, at, note: str) -> None:
+        """The departure of the car plugged in chosen from the alert ("Auto"), then the planning asked again and the alert sent
+        again."""
+        try:
+            async with session.put(DEPARTURE_API_URL, json={"carName": car or "", "departureAt": at.isoformat() if at else None},
+                                   headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                if resp.status != 200:
+                    await _push("APER HEMS", f"Le départ n'a pas été enregistré (HTTP {resp.status}).")
+                    return
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as err:
+            await _push("APER HEMS", f"Le départ n'a pas été enregistré ({type(err).__name__}).")
+            return
+        now = dt_util.utcnow()
+        announce["since"] = now - timedelta(seconds=PLUG_PLANNING_SECONDS)
+        announce["note_shown"] = note
+        planning["quarter"] = None
+        await _planning_tick()
 
     async def _push(title: str, message: str, actions: list[dict] | None = None) -> None:
         """In Home Assistant, and on every phone of its app (the notify services mobile_app_…), with the buttons that change
@@ -1364,6 +1407,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         # The planning made again with it, the alert sent once it is received (asked for after this time)
         announce["since"] = now - timedelta(seconds=PLUG_PLANNING_SECONDS)
         announce["note"] = note
+        announce["note_shown"] = note
         planning["quarter"] = None
         await _planning_tick()
 
@@ -1379,10 +1423,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             chosen = action[len(MODE_ACTION):]
             hass.async_create_task(_change_charge(chosen, price, f"Réglage changé : {MODES[chosen]}."))
             return
+        now = dt_util.utcnow()
+        if action.startswith(DEPARTURE_ACTION):
+            at = dt_util.parse_datetime(action[len(DEPARTURE_ACTION):])
+            if at is not None:
+                hass.async_create_task(_change_departure(announce["car"], at, f"Départ changé : {day_words(at, now, dt_util.as_local)}."))
+            return
         sent = announce["sent"]
-        if action != PRICE_ACTION or sent is None or dt_util.utcnow() - sent > timedelta(minutes=30):
+        if action != PRICE_ACTION or sent is None or now - sent > timedelta(minutes=30):
             return
         text = event.data.get("reply_text") or event.data.get("textInput") or ""
+        if announce["reply"] == "departure":
+            try:
+                at = dt_util.as_utc(parse_departure(text, dt_util.as_local(now)))
+            except ValueError:
+                hass.async_create_task(_push("APER HEMS", f"« {text} » n'est pas une heure : tapez par exemple 6:45, demain 7h ou lundi 8h."))
+                return
+            hass.async_create_task(_change_departure(announce["car"], at, f"Départ changé : {day_words(at, now, dt_util.as_local)}."))
+            return
         try:
             typed = parse_price(text)
         except ValueError:

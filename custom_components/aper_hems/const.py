@@ -206,6 +206,9 @@ DEVICES_HEARTBEAT_SECONDS = 300
 PLANNING_API_URL = f"{API_BASE_URL}/api/energydata/planning?days=2"
 # The mode and the highest grid price of the charge, changed from the buttons of the alert of a car plugged in
 CHARGE_SETTINGS_API_URL = f"{API_BASE_URL}/api/energydata/chargesettings"
+# What each mode would give the car plugged in by its next departure, and the departure chosen from the alert ("Auto")
+CHARGE_OPTIONS_API_URL = f"{API_BASE_URL}/api/energydata/charge-options"
+DEPARTURE_API_URL = f"{API_BASE_URL}/api/energydata/departure"
 # The log of the HEMS: what the plugin commanded (stations, battery), why, and the figures of that moment, sent every minute
 # (kept 5 days on the site, for the admins); at most this many waiting when the site does not answer
 LOGS_API_URL = f"{API_BASE_URL}/api/energydata/logs"

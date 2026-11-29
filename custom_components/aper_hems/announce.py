@@ -108,11 +108,40 @@ def charged_message(car: str | None, soc: float | None, target: float | None, st
 
 # The modes of the charge, as in the Cockpit ("Comment la charger ?"), in the order of the buttons: the first three are the only
 # ones an Android phone shows, with the price
-MODES = {"immediate": "Tout de suite", "best_price": "Au meilleur prix", "solar_first": "Surtout au soleil",
-         "solar_only": "Seulement au soleil"}
+MODES = {"solar_only": "Seulement au soleil", "solar_first": "Surtout au soleil", "best_price": "Au meilleur prix",
+         "immediate": "Tout de suite", "auto": "Auto"}
 MODE_ACTION = "APER_HEMS_MODE_"
-# The button that opens a field to type the highest price: Android only offers a field on an action named REPLY
+# A departure offered ("Auto"): this, then its time (UTC, ISO)
+DEPARTURE_ACTION = "APER_HEMS_DEP_"
+# The button that opens a field (the highest price; in "Auto" the time of the departure): Android only offers a field on an action
+# named REPLY
 PRICE_ACTION = "REPLY"
+WEEKDAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+
+
+def day_words(moment: datetime, now: datetime, local: Callable[[datetime], datetime]) -> str:
+    """A time in words for the alert: "aujourd'hui 18:00", "demain 7:20", "lundi 7:20"."""
+    at, today = local(moment), local(now).date()
+    if at.date() == today:
+        day = "aujourd'hui"
+    elif at.date() == today + timedelta(days=1):
+        day = "demain"
+    else:
+        day = WEEKDAYS[at.weekday()]
+    return f"{day} {at:%H:%M}"
+
+
+def option_words(option: dict | None) -> str:
+    """What a mode would give by the departure, for the title of its button: " · ≈ 3,20 CHF", " · pas prête, 50 %"."""
+    if not option:
+        return ""
+    parts = []
+    if not option.get("ready", True):
+        parts.append(f"pas prête, {float(option.get('socAtDeparture') or 0):.0f} %")
+    cost = option.get("costChf")
+    if cost is not None:
+        parts.append("gratuit" if cost < 0.005 else f"≈ {cost:.2f} CHF".replace(".", ","))
+    return " · " + ", ".join(parts) if parts else ""
 
 
 def price_words(max_price_ct: float | None) -> str:
@@ -122,18 +151,87 @@ def price_words(max_price_ct: float | None) -> str:
     return f"{max_price_ct:g} ct".replace(".", ",")
 
 
-def charge_actions(mode: str | None, max_price_ct: float | None) -> list[dict]:
-    """The buttons of the alert: the other modes, and the highest price (the current one in its title and in the field's hint:
-    the app cannot fill the field itself); not for "Tout de suite", which has no price."""
-    actions = [{"action": MODE_ACTION + key, "title": label} for key, label in MODES.items() if key != mode][:2]
-    if mode != "immediate":
-        now = price_words(max_price_ct)
-        actions.append({"action": PRICE_ACTION, "title": f"Prix max ({now})…", "behavior": "textInput",
+def charge_actions(mode: str | None, max_price_ct: float | None, options: dict | None = None, now: datetime | None = None,
+                   local: Callable[[datetime], datetime] | None = None) -> list[dict]:
+    """The buttons of the alert, for the mode chosen: its own setting first (the highest price in "Surtout au soleil" and "Au
+    meilleur prix", its current value in the title and the field's hint: the app cannot fill the field itself; in "Auto", another
+    time and the other habits), then the other modes in the order of the Cockpit, with what each would give by the departure
+    (options: /api/energydata/charge-options); "Auto" only with a departure known."""
+    by_mode = {o.get("mode"): o for o in (options or {}).get("modes", [])}
+    departure = (options or {}).get("departure") or {}
+    actions = []
+    if mode in ("solar_first", "best_price"):
+        current = price_words(max_price_ct)
+        actions.append({"action": PRICE_ACTION, "title": f"Prix max ({current})…", "behavior": "textInput",
                         "textInputButtonTitle": "Enregistrer",
-                        "textInputPlaceholder": f"Actuel : {now}. En ct/kWh, 0 = sans limite"})
-    actions += [{"action": MODE_ACTION + key, "title": label} for key, label in MODES.items()
-                if key != mode and MODE_ACTION + key not in [a["action"] for a in actions]]
+                        "textInputPlaceholder": f"Actuel : {current}. En ct/kWh, 0 = sans limite"})
+    if mode == "auto":
+        actions.append({"action": PRICE_ACTION, "title": "Autre heure…", "behavior": "textInput",
+                        "textInputButtonTitle": "OK", "textInputPlaceholder": "Ex. 6:45, demain 7h, lundi 8h"})
+        if now is not None and local is not None:
+            for other in departure.get("others") or []:
+                at = parse_time(other)
+                if at is not None:
+                    actions.append({"action": DEPARTURE_ACTION + other, "title": day_words(at, now, local).capitalize()})
+    for key, label in MODES.items():
+        if key == mode:
+            continue
+        if key == "auto":
+            at = parse_time(departure.get("at"))
+            if at is None or now is None or local is None:
+                continue
+            label = f"Auto, départ {day_words(at, now, local)}"
+        actions.append({"action": MODE_ACTION + key, "title": label + option_words(by_mode.get(key))})
     return actions
+
+
+def auto_message(car: str | None, options: dict, base: str, now: datetime, local: Callable[[datetime], datetime]) -> tuple[str, str]:
+    """(title, message) in "Auto": the departure aimed at as a question (nothing to do if it is right), when it charges (base: the
+    message of the next charge) and what it costs."""
+    car = car or "La voiture"
+    departure = options.get("departure") or {}
+    at = parse_time(departure.get("at"))
+    when = day_words(at, now, local) if at is not None else "au prochain départ"
+    auto = next((o for o in options.get("modes", []) if o.get("mode") == "auto"), None)
+    cost = option_words(auto).removeprefix(" · ")
+    plan = base.split(". ", 1)[1] if ". " in base else base
+    message = f"Prête {when} au coût le plus bas" + (f" ({cost})" if cost else "") + f". {plan}"
+    message += " Rien à faire si c'est juste." if departure.get("source") != "member" else ""
+    return f"APER HEMS · {car} branchée · départ {when} ?", message
+
+
+def parse_departure(text: str | None, now: datetime) -> datetime:
+    """The departure typed in the alert, in the local time of now: "6:45", "6h45", "7h", "demain 7h", "lundi 8h"; without a
+    day, the next time it comes (at least 30 minutes from now). ValueError when it is not one."""
+    words = (text or "").strip().lower()
+    match = re.search(r"(\d{1,2})\s*(?:[h:.]\s*(\d{2})?)?\s*$", words)
+    if not match:
+        raise ValueError(words)
+    hour, minute = int(match.group(1)), int(match.group(2) or 0)
+    if hour > 23 or minute > 59:
+        raise ValueError(words)
+    day_part = words[:match.start()].strip()
+    date = now.date()
+    if day_part in ("", "à", "a"):
+        offset = None
+    elif day_part.startswith(("aujourd", "ce soir", "ce matin", "auj")):
+        offset = 0
+    elif day_part.startswith("demain"):
+        offset = 1
+    else:
+        day = next((i for i, name in enumerate(WEEKDAYS) if len(day_part) >= 3 and name.startswith(day_part.rstrip('.'))), None)
+        if day is None:
+            raise ValueError(words)
+        offset = (day - now.weekday()) % 7
+    candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=offset or 0)
+    if offset is None and candidate < now + timedelta(minutes=30):
+        candidate += timedelta(days=1)
+    elif offset is not None and day_part not in ("",) and not day_part.startswith(("aujourd", "ce ", "auj", "demain")) \
+            and candidate < now + timedelta(minutes=30):
+        candidate += timedelta(days=7)
+    if candidate < now + timedelta(minutes=30):
+        raise ValueError(words)
+    return candidate
 
 
 def parse_price(text: str | None) -> float | None:
