@@ -70,7 +70,6 @@ CONF_CAR_BRAND = "brand"
 CONF_CAR_SOC_ENTITY = "soc_entity"
 CONF_CAR_STATUS_ENTITY = "status_entity"
 CONF_CAR_CAPACITY = "capacity_kwh"
-CONF_CAR_CHARGER = "charger"
 
 # The highest power the home can take from the grid (kW: its subscription, its main breaker): the HEMS never plans a charge
 # above it

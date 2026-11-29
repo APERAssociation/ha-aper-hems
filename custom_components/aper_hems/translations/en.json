@@ -216,16 +216,14 @@
           "brand": "Brand",
           "soc_entity": "Battery level (%)",
           "status_entity": "Car status",
-          "capacity_kwh": "Battery capacity",
-          "charger": "Usual charging station"
+          "capacity_kwh": "Battery capacity"
         },
         "data_description": {
           "name": "Displayed name, for example \"Marc's Model 3\"",
           "brand": "For example Tesla, Renault, Volkswagen (optional)",
           "soc_entity": "Sensor of the car's state of charge, from 0 to 100 % (optional)",
           "status_entity": "Preferably the car's « charge cable » sensor (on / off): it tells which car is on the station when you have several, and the plug-in alert waits for it. Otherwise its charging state (optional)",
-          "capacity_kwh": "Usable capacity in kWh, to estimate the charging time (optional)",
-          "charger": "The station it usually charges at, to know which car is plugged in where (optional)"
+          "capacity_kwh": "Usable capacity in kWh, to estimate the charging time (optional)"
         }
       },
       "edit_car": {
@@ -235,16 +233,14 @@
           "brand": "Brand",
           "soc_entity": "Battery level (%)",
           "status_entity": "Car status",
-          "capacity_kwh": "Battery capacity",
-          "charger": "Usual charging station"
+          "capacity_kwh": "Battery capacity"
         },
         "data_description": {
           "name": "Displayed name, for example \"Marc's Model 3\"",
           "brand": "For example Tesla, Renault, Volkswagen (optional)",
           "soc_entity": "Sensor of the car's state of charge, from 0 to 100 % (optional)",
           "status_entity": "Preferably the car's « charge cable » sensor (on / off): it tells which car is on the station when you have several, and the plug-in alert waits for it. Otherwise its charging state (optional)",
-          "capacity_kwh": "Usable capacity in kWh, to estimate the charging time (optional)",
-          "charger": "The station it usually charges at, to know which car is plugged in where (optional)"
+          "capacity_kwh": "Usable capacity in kWh, to estimate the charging time (optional)"
         }
       },
       "solar_fields": {

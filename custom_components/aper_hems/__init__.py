@@ -75,7 +75,6 @@ from .const import (
     CONF_BATTERY_SOC_ENTITY,
     CONF_CAR_BRAND,
     CONF_CAR_CAPACITY,
-    CONF_CAR_CHARGER,
     CONF_CAR_SOC_ENTITY,
     CONF_CAR_STATUS_ENTITY,
     CONF_CARS,
@@ -900,7 +899,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             # What the status measures (Home Assistant's device class): "plug" says plugged in or not, "battery_charging" only
             # whether it charges (its "off" says nothing of the cable)
             "statusClass": _device_class(car.get(CONF_CAR_STATUS_ENTITY)),
-            "charger": car.get(CONF_CAR_CHARGER),
         } for car in entry.options.get(CONF_CARS, [])]
         chargers = []
         for charger in entry.options.get(CONF_CHARGERS, []):
