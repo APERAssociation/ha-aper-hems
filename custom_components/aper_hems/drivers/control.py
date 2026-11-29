@@ -47,6 +47,7 @@ from ..const import (
     SUN_STOP_MINUTES,
     UNWANTED_REPEAT_MINUTES,
     UNWANTED_STOP_MINUTES,
+    STARTUP_GRACE_MINUTES,
 )
 from . import ChargerDriver, driver_for
 
@@ -83,6 +84,8 @@ class ChargerControl:
         self.plugs: dict[str, dict] = {}
         # The charge of each station since the car was plugged in, for the alert of a charge that is over
         self.ends: dict[str, dict] = {}
+        # The first minute driven since Home Assistant started
+        self.first_tick: datetime | None = None
         # Whether the battery of the house is far enough ahead of the planning to give to a car charging on the sun
         self.battery_ahead = False
 
@@ -172,6 +175,7 @@ class ChargerControl:
         """Each minute: the station of the planning driven. True when a car has just been plugged in: the planning in hand does
         not know it yet, it must be asked again."""
         plugged = self._watch_plugs(now)
+        self.first_tick = self.first_tick or now
         await self._tick(data or {}, now, test)
         return plugged
 
@@ -268,6 +272,11 @@ class ChargerControl:
         was_sun = state["sun"]
         sun = self._sun(data, quarter, charger, driver, state, phases, now, planned)
         want = planned or sun
+        # Home Assistant just started, a charge going on: left as it is while the sensors come back (not stopped, and not held
+        # as unwanted: still running then, on the sun it is followed at once)
+        if (not want and driver.is_running() and self.first_tick is not None
+                and now - self.first_tick < timedelta(minutes=STARTUP_GRACE_MINUTES)):
+            return
         if sun and not planned:
             phases = state["sun_phases"] or phases
         status = driver.status()

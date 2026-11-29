@@ -131,6 +131,9 @@ PLUG_START_WINDOW_MINUTES = 10
 # at the next minute, and again every minute while it goes on (a car that starts charging once plugged in is stopped at once;
 # members do not see a charge going on that they did not want)
 UNWANTED_STOP_MINUTES = 1
+# Home Assistant just started: a charge going on is left as it is this long (its sensors, the production, the current of the
+# station, are not all there yet: a charge on the sun looked unwanted and was stopped, then held 15 minutes)
+STARTUP_GRACE_MINUTES = 5
 UNWANTED_REPEAT_MINUTES = 1
 # A station that switches, on such a surplus: three phases once it reaches the lowest three-phase current with this margin, one
 # when it falls under it by this margin; up to three held SUN_STOP_MINUTES first (each change pauses and starts the charge again),

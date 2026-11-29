@@ -179,7 +179,7 @@ def easee_factory(hass, charger, brand):
 class Harness:
     """The control on a fake station (a Wallbox unless told), with the sun and the grid it reads."""
 
-    def __init__(self, station, production=0.0, grid=0.0, battery=0.0, grid_max_w=None, charger=None, soc=None):
+    def __init__(self, station, production=0.0, grid=0.0, battery=0.0, grid_max_w=None, charger=None, soc=None, starting=False):
         self.station = station
         self.production = production
         self.grid = grid
@@ -192,6 +192,9 @@ class Harness:
             production_w=lambda: self.production,
             log=lambda name, command, reason, test, **extra: self.log.append((command, reason)),
             grid_max_w=grid_max_w, driver_factory=easee_factory)
+        # Home Assistant started long ago, unless the test is about its start
+        if not starting:
+            self.control.first_tick = NOW - timedelta(hours=1)
 
     async def tick(self, data, minutes=0, test=False):
         await self.control.tick(data, NOW + timedelta(minutes=minutes), test)
@@ -603,6 +606,20 @@ class GapTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(planning("charge"))
         await h.tick(self.gap("wait"), minutes=1)
         self.assertIn(("stop", "En attente"), h.log)
+
+
+class StartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_charge_on_the_sun_is_not_stopped_while_home_assistant_starts(self):
+        # Home Assistant restarted during a charge: its sensors not all there yet, the charge looks unwanted (here the planning
+        # waits): left as it is for STARTUP_GRACE_MINUTES, then the usual rule (stopped at the next minute)
+        h = Harness(FakeWallbox(status="Charging", current=10), starting=True)
+        for minute in range(5):
+            await h.tick(planning("wait"), minutes=minute)
+        self.assertNotIn("stop", h.commands())
+        self.assertEqual(h.station.status, "Charging")
+        for minute in range(5, 7):
+            await h.tick(planning("wait"), minutes=minute)
+        self.assertIn("stop", h.commands())
 
 
 class PlugInTests(unittest.IsolatedAsyncioTestCase):
