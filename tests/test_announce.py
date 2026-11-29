@@ -20,7 +20,7 @@ if "aper_hems" not in sys.modules:
     sys.modules["aper_hems"] = package
 
 from aper_hems.announce import (PlugAlert, auto_message, charge_actions, charged_message, next_charge_message,  # noqa: E402
-                                parse_departure, parse_price, read_state, says_plugged)
+                                parse_departure, parse_price, read_state, refused_message, says_plugged)
 
 # The states of the car integrations (Tesla, Audi / VW, BMW, Renault, Ford, a plug sensor…): the same table in the tests of
 # the site (VehicleServiceTests.ReadState_UnderstandsTheCarIntegrations)
@@ -209,6 +209,11 @@ class AnnounceTests(unittest.TestCase):
         self.assertFalse(fresh.car_on(NOW, False))
         # No status of a car in the options: told when the station is plugged in
         self.assertTrue(PlugAlert().station_plugged(NOW, False))
+
+    def test_says_a_car_refuses_the_charge(self):
+        title, message = refused_message("Audi A6 Marc", 84)
+        self.assertEqual(title, "APER HEMS · Audi A6 Marc ne prend pas la charge")
+        self.assertTrue(message.startswith("Audi A6 Marc ne prend pas la charge (84 %) : sa limite de charge"))
 
 
 if __name__ == "__main__":

@@ -608,6 +608,21 @@ class GapTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("stop", "En attente"), h.log)
 
 
+class RefusedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_car_that_refuses_the_charge_is_told_once(self):
+        # Plugged in, the planning charges: started, the car never takes it (SuspendedEV): given up after 5 minutes, told once
+        h = Harness(FakeWallbox(status="Preparing", current=16))
+        await h.tick(planning("charge"))
+        self.assertIn("start", h.commands())
+        h.station.status = "SuspendedEV"
+        for minute in range(1, 8):
+            await h.tick(planning("charge"), minutes=minute)
+        over = h.control.watch_ends(NOW + timedelta(minutes=8))
+        self.assertEqual([(name, done, started) for name, done, started, _ in over], [("Wallbox", True, None)])
+        h.control.told_end("Wallbox")
+        self.assertEqual(h.control.watch_ends(NOW + timedelta(minutes=9)), [])
+
+
 class StartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_charge_on_the_sun_is_not_stopped_while_home_assistant_starts(self):
         # Home Assistant restarted during a charge: its sensors not all there yet, the charge looks unwanted (here the planning

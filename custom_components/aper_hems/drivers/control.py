@@ -195,10 +195,11 @@ class ChargerControl:
         """Whether a station has a car plugged into it, as last seen."""
         return any(plug.get("unplugged") is False for plug in self.plugs.values())
 
-    def watch_ends(self, now: datetime) -> list[tuple[str, bool, datetime, datetime]]:
+    def watch_ends(self, now: datetime) -> list[tuple[str, bool, datetime | None, datetime]]:
         """The stations whose charge is over: it charged since the car was plugged in, no longer for DONE_AFTER_MINUTES, the car
         still plugged in; (name, whether the car asks for nothing more (full, or its own limit), start, end of the charge). Once a
-        car plugged in; whether it is over (and not a pause: a cloud, a price waited for) is the caller's to say."""
+        car plugged in; whether it is over (and not a pause: a cloud, a price waited for) is the caller's to say. A car that never
+        took the charge started for it (its own limit already reached: the station given up after DONE_AFTER_MINUTES): start None."""
         over = []
         for charger in self.chargers:
             name = charger.get(CONF_NAME)
@@ -216,6 +217,11 @@ class ChargerControl:
             if (not end["told"] and end["last_run"] is not None
                     and now - end["last_run"] >= timedelta(minutes=DONE_AFTER_MINUTES)):
                 over.append((name, driver.is_done(), end["started"], end["last_run"]))
+            # Started, never charged, given up as the car asks for nothing (it refuses the charge)
+            state = self.stations.get(name) or {}
+            if (not end["told"] and end["last_run"] is None and state.get("blocked") and state.get("done_since") is not None
+                    and state.get("started_at") is not None):
+                over.append((name, True, None, now))
         return over
 
     def told_end(self, name: str) -> None:

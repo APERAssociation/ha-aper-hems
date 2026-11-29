@@ -106,6 +106,15 @@ def charged_message(car: str | None, soc: float | None, target: float | None, st
     why = "" if reached else " : elle ne demande plus d'énergie"
     return f"APER HEMS · {car} chargée", f"{car} a fini de charger{level}{why}. Recharge {span}."
 
+def refused_message(car: str | None, soc: float | None) -> tuple[str, str]:
+    """(title, message) of a car that does not take the charge started for it: its own limit of charge (set in the car or its app)
+    is very likely reached."""
+    car = car or "La voiture"
+    level = f" ({soc:.0f} %)" if soc is not None else ""
+    return (f"APER HEMS · {car} ne prend pas la charge",
+            f"{car} ne prend pas la charge{level} : sa limite de charge, réglée dans la voiture ou son application, est sans doute "
+            "atteinte. Rien ne sera retenté avant le débranchement.")
+
 # The modes of the charge, as in the Cockpit ("Comment la charger ?"), in the order of the buttons: the first three are the only
 # ones an Android phone shows, with the price
 MODES = {"solar_only": "Seulement au soleil", "solar_first": "Surtout au soleil", "best_price": "Au meilleur prix",

@@ -26,7 +26,7 @@ from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, PlugAlert, auto_message, charge_actions, charged_message, day_words,
-                       next_charge_message, parse_departure, parse_price, price_words, says_plugged)
+                       next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
 from . import drivers
 from .drivers.check import run_check
 from .drivers.control import ChargerControl
@@ -1246,7 +1246,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                 soc = float(state.state) if state is not None else None
             except (TypeError, ValueError):
                 soc = None
-            said = charged_message(car, soc, data.get("carTargetSoc") if car else None, started, ended, done, dt_util.as_local)
+            said = (refused_message(car, soc) if started is None
+                    else charged_message(car, soc, data.get("carTargetSoc") if car else None, started, ended, done, dt_util.as_local))
             if said is not None:
                 charger_control.told_end(name)
                 await _push(*said)
