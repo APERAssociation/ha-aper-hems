@@ -1259,7 +1259,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         failed); the phones told when a car says it is plugged in (PlugAlert)."""
         planning["quarter"] = None
         if plug_alert.station_plugged(now, bool(car_status)):
+            _alert_log("Alerte : borne branchée", "une voiture venait de passer à « on » : alerte dès que le planning la connaît"
+                       if car_status else "pas de capteur d'état de voiture : alerte au branchement de la borne")
             _alert_soon(now)
+        else:
+            _alert_log("Alerte : borne branchée", "en attente d'une voiture qui passe à « on » (une heure au plus)")
         async_call_later(hass, PLUG_PLANNING_SECONDS, _planning_tick)
 
     def _alert_soon(now) -> None:
@@ -1270,6 +1274,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         async_call_later(hass, PLUG_PLANNING_SECONDS, _planning_tick)
 
     plug_alert = PlugAlert()
+
+    def _alert_log(action: str, reason: str, **details) -> None:
+        # Each step of the alert of a car plugged in, in the log of the site: why it was sent, or kept back
+        _hems_log("ev", action, reason, device="Alerte", **details)
 
     @callback
     def _plug_changed(_event: Event) -> None:
@@ -1299,13 +1307,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         # A car that now says it is plugged in, a station in use: the planning asked again (the site gives the station to the car
         # that said it last) and the phones told, once, with that car (its data often comes after the station's)
         new, old = event.data.get("new_state"), event.data.get("old_state")
+        if testing["on"] or new is None:
+            return
+        name = next((n for n, e in car_status.items() if e == event.data.get("entity_id")), None)
+        was = old.state if old is not None else None
+        if not says_plugged(new.state) or says_plugged(was):
+            if says_plugged(was) != says_plugged(new.state):
+                _alert_log("Alerte : voiture", f"{name} : « {was} » → « {new.state} »")
+            return
         # From unavailable or unknown (Home Assistant starting, the car's integration back): not a car plugged in
-        if (testing["on"] or new is None or not says_plugged(new.state) or old is None
-                or old.state in ("unavailable", "unknown") or says_plugged(old.state)):
+        if was is None or was in ("unavailable", "unknown"):
+            _alert_log("Alerte : voiture", f"{name} : « {was} » → « {new.state} », pas compté (Home Assistant qui démarre)")
             return
         now = dt_util.utcnow()
-        if plug_alert.car_on(now, charger_control.any_plugged()):
+        in_use = charger_control.any_plugged()
+        if plug_alert.car_on(now, in_use):
+            _alert_log("Alerte : voiture branchée", f"{name} passe à « {new.state} » : alerte dès que le planning la connaît")
             _alert_soon(now)
+        else:
+            why = ("aucune borne branchée" if not in_use else "alerte déjà envoyée pour ce branchement" if plug_alert.told
+                   else "borne branchée il y a plus d'une heure ou pas vue")
+            _alert_log("Alerte : voiture branchée", f"{name} passe à « {new.state} », pas d'alerte : {why}")
 
     if car_status:
         entry.async_on_unload(async_track_state_change_event(hass, sorted(set(car_status.values())), _car_changed))
@@ -1329,12 +1351,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             return
         car = (planning["data"] or {}).get("carName")
         if not late and car is not None and not _car_says_plugged(car):
+            if announce.get("waiting") != car:
+                announce["waiting"] = car
+                _alert_log("Alerte : en attente", f"le planning a {car}, qui ne se dit pas branchée (5 minutes au plus)")
             return
+        announce["waiting"] = None
         announce["since"] = None
         said = next_charge_message(planning["data"], now, dt_util.as_local)
         if said is not None:
             announce["said"] = (car, now)
             plug_alert.sent()
+            _alert_log("Alerte envoyée", title, car=car)
             title, message = said
             if announce["note"]:
                 message = f"{announce['note']} {message}"
