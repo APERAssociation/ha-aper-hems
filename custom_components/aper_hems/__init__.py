@@ -878,6 +878,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             return None
         return state.state
 
+    def _device_class(entity_id):
+        state = hass.states.get(entity_id) if entity_id else None
+        return state.attributes.get("device_class") if state is not None else None
+
     def _read_energy_kwh(entity_id):
         value = _read_number(entity_id)
         if value is None:
@@ -893,6 +897,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             "capacityKwh": car.get(CONF_CAR_CAPACITY),
             "soc": _read_number(car.get(CONF_CAR_SOC_ENTITY)),
             "status": _read_state(car.get(CONF_CAR_STATUS_ENTITY)),
+            # What the status measures (Home Assistant's device class): "plug" says plugged in or not, "battery_charging" only
+            # whether it charges (its "off" says nothing of the cable)
+            "statusClass": _device_class(car.get(CONF_CAR_STATUS_ENTITY)),
             "charger": car.get(CONF_CAR_CHARGER),
         } for car in entry.options.get(CONF_CARS, [])]
         chargers = []
