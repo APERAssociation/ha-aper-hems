@@ -65,6 +65,7 @@ from .const import (
     CHARGE_SETTINGS_API_URL,
     CHARGE_OPTIONS_API_URL,
     DEPARTURE_API_URL,
+    COCKPIT_CARS_URL,
     CONF_BATTERIES,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_LEVEL_ENTITY,
@@ -1378,9 +1379,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         """In Home Assistant, and on every phone of its app (the notify services mobile_app_…), with the buttons that change
         the settings of the charge (actions) on the phones."""
         persistent_notification.async_create(hass, message, title, f"{DOMAIN}_next_charge")
-        payload = {"title": title, "message": message}
+        # A touch opens the Cockpit on the card of the cars (url: iPhone, clickAction: Android): the alert is not lost, every choice
+        # is there; the buttons stay for a long press
+        payload = {"title": title, "message": message, "data": {"url": COCKPIT_CARS_URL, "clickAction": COCKPIT_CARS_URL}}
         if actions:
-            payload["data"] = {"actions": actions, "tag": f"{DOMAIN}_next_charge"}
+            payload["data"].update(actions=actions, tag=f"{DOMAIN}_next_charge")
         for service in hass.services.async_services().get("notify", {}):
             if not service.startswith("mobile_app_"):
                 continue
