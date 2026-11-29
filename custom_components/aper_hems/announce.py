@@ -225,7 +225,6 @@ def parse_departure(text: str | None, now: datetime) -> datetime:
     if hour > 23 or minute > 59:
         raise ValueError(words)
     day_part = words[:match.start()].strip()
-    date = now.date()
     if day_part in ("", "à", "a"):
         offset = None
     elif day_part.startswith(("aujourd", "ce soir", "ce matin", "auj")):

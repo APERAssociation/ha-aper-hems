@@ -1356,30 +1356,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         announce["waiting"] = None
         announce["since"] = None
         said = next_charge_message(planning["data"], now, dt_util.as_local)
-        if said is not None:
-            announce["said"] = (car, now)
-            plug_alert.sent()
-            _alert_log("Alerte envoyée", title, car=car)
-            title, message = said
-            if announce["note"]:
-                message = f"{announce['note']} {message}"
-                announce["note"] = None
-            data = planning["data"] or {}
-            mode = data.get("carMode")
-            # What each mode would give by the departure (the titles of the buttons; "Auto": its departure)
-            options = await _charge_options(car)
-            if mode == "auto" and options:
-                title, message = auto_message(car, options, said[1], now, dt_util.as_local)
-                if announce.get("note_shown"):
-                    message = f"{announce['note_shown']} {message}"
-            elif mode in MODES:
-                message += f" Mode : {MODES[mode]}" + ("" if mode == "immediate" else f", prix max. {price_words(data.get('carMaxPriceCt'))}") + "."
-            announce["note_shown"] = None
-            announce["sent"] = now
-            announce["reply"] = "departure" if mode == "auto" else "price"
-            announce["car"] = car
-            await _push(title, message, charge_actions(mode, data.get("carMaxPriceCt"), options, now, dt_util.as_local)
-                        if mode in MODES else None)
+        if said is None:
+            _alert_log("Alerte : pas envoyée", "le planning n'a aucun quart d'heure")
+            return
+        announce["said"] = (car, now)
+        plug_alert.sent()
+        try:
+            await _send_alert(car, said, now)
+        except Exception as err:  # noqa: BLE001 - the alert sent plain rather than not at all, the error in the log of the site
+            _LOGGER.exception("Alert of the next charge")
+            _alert_log("Alerte : erreur", f"{type(err).__name__} : {err} (envoyée sans les boutons)")
+            await _push(*said)
+
+    async def _send_alert(car: str | None, said: tuple[str, str], now) -> None:
+        """The alert of the car plugged in: its next charge in words, the mode chosen, the buttons of the other modes."""
+        title, message = said
+        if announce["note"]:
+            message = f"{announce['note']} {message}"
+            announce["note"] = None
+        data = planning["data"] or {}
+        mode = data.get("carMode")
+        # What each mode would give by the departure (the titles of the buttons; "Auto": its departure)
+        options = await _charge_options(car)
+        if mode == "auto" and options:
+            title, message = auto_message(car, options, said[1], now, dt_util.as_local)
+            if announce.get("note_shown"):
+                message = f"{announce['note_shown']} {message}"
+        elif mode in MODES:
+            message += f" Mode : {MODES[mode]}" + ("" if mode == "immediate" else f", prix max. {price_words(data.get('carMaxPriceCt'))}") + "."
+        announce["note_shown"] = None
+        announce["sent"] = now
+        announce["reply"] = "departure" if mode == "auto" else "price"
+        announce["car"] = car
+        await _push(title, message, charge_actions(mode, data.get("carMaxPriceCt"), options, now, dt_util.as_local)
+                    if mode in MODES else None)
+        _alert_log("Alerte envoyée", title, car=car)
 
     async def _charge_options(car: str | None) -> dict | None:
         """What each mode would give the car plugged in by its next departure (None when the site does not answer)."""
