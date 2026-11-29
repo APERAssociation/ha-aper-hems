@@ -19,7 +19,7 @@ if "aper_hems" not in sys.modules:
     package.__path__ = [str(PACKAGE)]
     sys.modules["aper_hems"] = package
 
-from aper_hems.announce import (auto_message, charge_actions, charged_message, next_charge_message,  # noqa: E402
+from aper_hems.announce import (PlugAlert, auto_message, charge_actions, charged_message, next_charge_message,  # noqa: E402
                                 parse_departure, parse_price, read_state, says_plugged)
 
 # The states of the car integrations (Tesla, Audi / VW, BMW, Renault, Ford, a plug sensor…): the same table in the tests of
@@ -184,6 +184,25 @@ class AnnounceTests(unittest.TestCase):
         self.assertEqual(message, "Audi Q4 a fini de charger à 70 % : elle ne demande plus d'énergie. Recharge de 22:00 à 23:00.")
         # A pause: under its level and still asking
         self.assertIsNone(charged_message("Audi Q4", 55, 80, start, end, False, local))
+
+    def test_the_alert_waits_for_a_car_that_says_it_is_plugged_in(self):
+        alert = PlugAlert()
+        # The Q4 unplugged, the A6 plugged in: the station alone tells nothing (the Q4 still said "on")
+        self.assertFalse(alert.station_plugged(NOW, True))
+        # The A6 says "on" 8 minutes later: told, once
+        self.assertTrue(alert.car_on(NOW + timedelta(minutes=8), True))
+        alert.sent()
+        self.assertFalse(alert.car_on(NOW + timedelta(minutes=9), True))
+        # Plugged in again, no car changing: nothing; a car saying so more than an hour after: nothing
+        self.assertFalse(alert.station_plugged(NOW + timedelta(hours=2), True))
+        self.assertFalse(alert.car_on(NOW + timedelta(hours=3, minutes=1), True))
+        # The car's data first, the station 5 minutes after: told at the station
+        self.assertTrue(alert.station_plugged(NOW + timedelta(hours=3, minutes=6), True))
+        # No station in use: a car saying "on" elsewhere tells nothing
+        fresh = PlugAlert()
+        self.assertFalse(fresh.car_on(NOW, False))
+        # No status of a car in the options: told when the station is plugged in
+        self.assertTrue(PlugAlert().station_plugged(NOW, False))
 
 
 if __name__ == "__main__":

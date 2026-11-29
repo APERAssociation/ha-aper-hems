@@ -25,7 +25,7 @@ from homeassistant.helpers.event import (async_call_later, async_track_state_cha
 from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
-from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, auto_message, charge_actions, charged_message, day_words,
+from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, PlugAlert, auto_message, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, says_plugged)
 from . import drivers
 from .drivers.check import run_check
@@ -1249,11 +1249,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     def _plugged_in(now) -> None:
         """A car just plugged in: the planning asked again once the site knows it (the devices are sent within 10 s), the station
         started then if it charges (a station in OCPP mode waits for that order, and a car waiting too long says the charge
-        failed), and the phones told when it will charge."""
+        failed); the phones told when a car says it is plugged in (PlugAlert)."""
+        planning["quarter"] = None
+        if plug_alert.station_plugged(now, bool(car_status)):
+            _alert_soon(now)
+        async_call_later(hass, PLUG_PLANNING_SECONDS, _planning_tick)
+
+    def _alert_soon(now) -> None:
+        """The alert of the next charge sent once the planning asked again knows the car."""
         planning["quarter"] = None
         announce["since"] = now
         announce["note"] = None
         async_call_later(hass, PLUG_PLANNING_SECONDS, _planning_tick)
+
+    plug_alert = PlugAlert()
 
     @callback
     def _plug_changed(_event: Event) -> None:
@@ -1287,14 +1296,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         if (testing["on"] or new is None or not says_plugged(new.state) or old is None
                 or old.state in ("unavailable", "unknown") or says_plugged(old.state)):
             return
-        if not charger_control.any_plugged():
-            return
-        name = next((n for n, e in car_status.items() if e == event.data.get("entity_id")), None)
         now = dt_util.utcnow()
-        last = announce["said"]
-        if last is not None and last[0] == name and now - last[1] < timedelta(minutes=10):
-            return
-        _plugged_in(now)
+        if plug_alert.car_on(now, charger_control.any_plugged()):
+            _alert_soon(now)
 
     if car_status:
         entry.async_on_unload(async_track_state_change_event(hass, sorted(set(car_status.values())), _car_changed))
@@ -1323,6 +1327,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         said = next_charge_message(planning["data"], now, dt_util.as_local)
         if said is not None:
             announce["said"] = (car, now)
+            plug_alert.sent()
             title, message = said
             if announce["note"]:
                 message = f"{announce['note']} {message}"

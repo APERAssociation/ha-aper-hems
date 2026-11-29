@@ -244,3 +244,33 @@ def parse_price(text: str | None) -> float | None:
     if not 0 < value <= 100:
         raise ValueError(words)
     return round(value, 1)
+
+
+class PlugAlert:
+    """When to tell the phones a car was plugged in: when a car says so (its status turns to plugged), not when the station is
+    plugged in (the data of a car come late: an A6 plugged in after a Q4 was taken for the Q4, which still said "on"). Once a
+    station plugged in: a car that says so within CAR_LATE_MINUTES after, or at most CAR_FIRST_MINUTES before (its data came
+    first); no car changing: nothing. Without any status of a car in the options: when the station is plugged in."""
+
+    CAR_FIRST_MINUTES = 15
+    CAR_LATE_MINUTES = 60
+
+    def __init__(self) -> None:
+        self.plugged_at: datetime | None = None
+        self.car_on_at: datetime | None = None
+        self.told = True
+
+    def station_plugged(self, now: datetime, cars_have_status: bool) -> bool:
+        """A station just plugged in: whether to tell now (a car said so just before, or no car has a status)."""
+        self.plugged_at, self.told = now, False
+        return not cars_have_status or (self.car_on_at is not None
+                                        and now - self.car_on_at <= timedelta(minutes=self.CAR_FIRST_MINUTES))
+
+    def car_on(self, now: datetime, station_in_use: bool) -> bool:
+        """A car just said it is plugged in: whether to tell now (a station plugged in a little before, not told yet)."""
+        self.car_on_at = now
+        return (station_in_use and not self.told and self.plugged_at is not None
+                and now - self.plugged_at <= timedelta(minutes=self.CAR_LATE_MINUTES))
+
+    def sent(self) -> None:
+        self.told = True
