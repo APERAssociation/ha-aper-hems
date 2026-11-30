@@ -905,6 +905,42 @@ class SunFloorTests(unittest.IsolatedAsyncioTestCase):
             q.update(solarMinimum=True, plannedSoc=planned_soc)
         return data
 
+    async def test_auto_keeps_the_lowest_current_where_the_planning_says_so(self):
+        # 300 W of surplus: charged from the live surplus the planning found cheaper than later (carSunFromKw)
+        for threshold, wanted in ((0.2, True), (0.5, False), (None, False)):
+            h = Harness(FakeEasee(status="awaiting_start", current=0), production=700, grid=-300, charger={**EASEE, "phases": "mono_tri"})
+            data = self.sunny()
+            data["carMode"] = "auto"
+            for q in data["quarters"]:
+                q.update(solarMinimum=False, carSunFromKw=threshold)
+            for minute in range(6):
+                await h.tick(data, minutes=minute)
+            self.assertEqual("start" in h.commands(), wanted)
+
+    async def test_auto_follows_the_live_sun_instead_of_a_grid_charge_that_may_wait(self):
+        # A charge planned on the grid, 3 kW of real surplus: followed live when the departure allows it; at full power when it
+        # does not, and again on the grid once the sun is gone for 5 minutes
+        for waits in (True, False):
+            h = Harness(FakeEasee(status="awaiting_start", current=0), production=3500, grid=-3000, charger={**EASEE, "phases": "mono_tri"})
+            data = planning("charge", source="grid", mode="auto", charger="Easee", phases=3)
+            for q in data["quarters"]:
+                q["carCanWait"] = waits
+            await h.tick(data, minutes=0)
+            self.assertIn("16 A", h.commands())
+            # What the car takes at 16 A on three phases, bought beyond the sun
+            h.grid = 16 * 692.8 - 3000
+            for minute in range(1, 5):
+                await h.tick(data, minutes=minute)
+            self.assertEqual("1 phase" in h.commands(), waits)
+            if waits:
+                self.assertEqual(h.control.stations["Easee"]["sun"], True)
+                h.production, h.grid = 0, 3000
+                for minute in range(5, 12):
+                    await h.tick(data, minutes=minute)
+                self.assertFalse(h.control.stations["Easee"]["sun"])
+                self.assertEqual(h.station.phase_mode, "3_phase")
+                self.assertNotIn("stop", h.commands())
+
     async def test_starts_at_its_lowest_current_once_the_sun_passes_the_base_load(self):
         # 700 W of sun, 300 W exported: far from 6 A on one phase (1386 W), but above the base load of 400 W
         h = Harness(FakeEasee(status="awaiting_start", current=0), production=700, grid=-300, charger={**EASEE, "phases": "mono_tri"})

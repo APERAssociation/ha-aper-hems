@@ -276,7 +276,12 @@ class ChargerControl:
                 and self._grid_charge(self._next_quarter(data, quarter))):
             planned = True
         was_sun = state["sun"]
-        sun = self._sun(data, quarter, charger, driver, state, phases, now, planned)
+        # "Auto": a charge from the grid that may wait (carCanWait: the departure allows it, not dearer later) gives way to the
+        # real surplus seen live
+        waits = planned and data.get("carMode") == "auto" and bool(quarter.get("carCanWait"))
+        sun = self._sun(data, quarter, charger, driver, state, phases, now, planned and not waits, waits)
+        if sun and waits:
+            planned = False
         want = planned or sun
         # Home Assistant just started, a charge going on: left as it is while the sensors come back (not stopped, and not held
         # as unwanted: still running then, on the sun it is followed at once)
@@ -355,7 +360,7 @@ class ChargerControl:
             if not want and driver.is_charging():
                 reason = (f"Surplus solaire sous le courant minimal depuis {SUN_STOP_MINUTES} min" if was_sun
                           else quarter.get("carLabel") or "Pas de recharge prévue")
-                if was_sun and state.get("sun_floor"):
+                if was_sun and state.get("sun_floor") and state["sun_floor"] != "surplus":
                     reason = (f"Soleil sous le talon ({round(float(data.get('houseBaseKw') or 0) * 1000)} W) "
                               f"depuis {SUN_STOP_MINUTES} min")
                 # Sent again later only if the charge goes on (UNWANTED_REPEAT_MINUTES)
@@ -411,7 +416,7 @@ class ChargerControl:
                     production = self.production_w()
                     surplus = self._surplus(driver, phases, high)
                     reason = (f"Surplus solaire imprévu : soleil {round(production or 0)} W, surplus {round(surplus)} W"
-                              if not state.get("sun_floor") else
+                              if state.get("sun_floor") in (None, False, "surplus") else
                               f"Soleil {round(production or 0)} W au-dessus du talon "
                               f"{round(float(data.get('houseBaseKw') or 0) * 1000)} W (surplus {round(surplus)} W)")
                 if retry:
@@ -497,7 +502,7 @@ class ChargerControl:
         return state["sun_phases"]
 
     def _sun(self, data: dict, quarter: dict, charger: dict, driver: ChargerDriver, state: dict, phases: int, now: datetime,
-             planned: bool) -> bool:
+             planned: bool, waits: bool = False) -> bool:
         """A charge on the solar surplus seen live (the export, what the car takes, the battery), whatever the planning says,
         when no charge from the grid is planned, the car plugged in, in "Solaire d'abord" or "Bon tarif et soleil" (the sun is
         free). Started once the surplus has reached the lowest current for SUN_START_MINUTES (at once for a charge already
@@ -520,6 +525,11 @@ class ChargerControl:
         if floor:
             production = self.production_w()
             enough = production is not None and production > float(base_kw) * 1000
+        elif data.get("carMode") == "auto" and quarter.get("carSunFromKw") is not None and not waits:
+            # "Auto", the departure not reached with the real surplus alone: the live surplus from which the lowest current, the
+            # rest bought, costs less than charging later; nothing bought in place of a charge from the grid that waits
+            floor = "surplus"
+            enough = available >= min(float(quarter["carSunFromKw"]) * 1000, low * PHASE_VOLTS * sun_phases)
         else:
             enough = available >= low * PHASE_VOLTS * sun_phases
         state["sun_floor"] = floor
@@ -530,7 +540,8 @@ class ChargerControl:
             # otherwise once the surplus has lasted, and never less than SUN_RESTART_MINUTES after the last stop
             stopped_at = state.get("stopped_at")
             rested = stopped_at is None or now - stopped_at >= timedelta(minutes=SUN_RESTART_MINUTES)
-            if not state["sun"] and ((running and state["want"] is not False)
+            # (in place of a charge from the grid: once it has lasted, not at each passing cloud)
+            if not state["sun"] and ((running and state["want"] is not False and not waits)
                                      or (rested and now - state["sun_since"] >= timedelta(minutes=SUN_START_MINUTES))):
                 state["sun"] = True
         else:
@@ -571,7 +582,8 @@ class ChargerControl:
             amperes = max(low, min(high, int(available // (PHASE_VOLTS * phases))))
             reason = f"Surplus solaire {round(available)} W"
             if state.get("sun_floor") and available < low * PHASE_VOLTS * phases:
-                reason = f"Soleil au-dessus du talon : courant minimal (surplus {round(max(0.0, available))} W)"
+                what = "Auto, moins cher que plus tard" if state["sun_floor"] == "surplus" else "Soleil au-dessus du talon"
+                reason = f"{what} : courant minimal (surplus {round(max(0.0, available))} W)"
         # Never above the connection: lowered at once, raised only with a margin left (no going up and down)
         cap = self._grid_cap(driver, phases, 0)
         if cap is not None and (known is None or amperes > known):
