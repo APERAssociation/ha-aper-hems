@@ -29,7 +29,7 @@ from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
 from . import entities as entity_share
-from . import proposal, propose, share
+from . import instance, proposal, propose, share
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, PlugAlert, auto_message, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
 from . import drivers
@@ -419,8 +419,15 @@ def _detect_counter(hass, entity_id, name):
 async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> bool:
     # Reloading the integration (after a change of settings, or to resend data) tries every gap again: the failures
     # counted by the backfill are forgotten, otherwise only a restart of Home Assistant would clear them
-    hass.data.setdefault(DOMAIN, {})["backfill_failures"] = {}
-    await share.restore(hass)
+    share.own(hass, entry)["failures"] = {}
+    # Another installation is the main one of this home: this one reads and sends, nothing it does reaches the home (instance.py).
+    # Marked for good: it does not become the main one when the other is removed
+    secondary = share.secondary(hass, entry)
+    if secondary and not entry.data.get(instance.SECONDARY):
+        hass.config_entries.async_update_entry(entry, data={**entry.data, instance.SECONDARY: True},
+                                               title=instance.TITLE_SECONDARY if entry.title == instance.TITLE else entry.title)
+    options = instance.options_of(dict(entry.options), secondary)
+    await share.restore(hass, entry)
     production_entity = entry.data.get(CONF_PRODUCTION_ENTITY, "")
     grid_entity = entry.data[CONF_GRID_ENTITY]
     grid_import_positive = entry.data.get(CONF_GRID_IMPORT_POSITIVE, True)
@@ -530,7 +537,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
         # The solar forecast: read now, and kept for the quarters sent later (the sensors only give today and tomorrow); sent
         # from the start of the period, the future included, for the planning of the next day
-        forecasts = hass.data.setdefault(DOMAIN, {}).setdefault("solar_forecast", {})
+        forecasts = share.own(hass, entry).setdefault("forecasts", {})
         forecast_entities = [
             field.get(key) for field in entry.options.get(CONF_SOLAR_FIELDS, [])
             for key in (CONF_FORECAST_TODAY_ENTITY, CONF_FORECAST_TOMORROW_ENTITY) if field.get(key)
@@ -642,7 +649,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         """Combler les trous des derniers jours depuis le recorder HA."""
         if not grid_entity:
             return
-        failures = hass.data.setdefault(DOMAIN, {}).setdefault("backfill_failures", {})
+        failures = share.own(hass, entry).setdefault("failures", {})
 
         now = dt_util.utcnow()
         start = _bucket_start(now - timedelta(days=BACKFILL_DAYS))
@@ -907,7 +914,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             return
         showing["busy"] = True
         try:
-            until = share.until(hass)
+            until = share.until(hass, entry)
             if until is None:
                 # Not shared, or no longer: said once, then nothing more is sent
                 showing["on"] = False
@@ -915,7 +922,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                 return
             before, full = showing["sent"], False
             if before is None or showing["until"] != until or hass.loop.time() - showing["chosen_at"] >= entity_share.CHOOSE_SECONDS:
-                chosen = await share.chosen(hass, showing["asked"])
+                chosen = await share.chosen(hass, entry, showing["asked"])
                 # Started again, or an entity that came or went: all of them
                 full = showing["sent"] is None or before.keys() != chosen.keys() or showing["until"] != until
                 showing["sent"], showing["until"], showing["chosen_at"] = chosen, until, hass.loop.time()
@@ -934,7 +941,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                         changed.append(before[eid])
             # The configuration as it is, to start from: only when the member agreed, never its key
             if full and showing["config"]:
-                config = proposal.export(dict(entry.data), dict(entry.options)) if share.current(hass)["config"] else None
+                config = proposal.export(dict(entry.data), dict(entry.options)) if share.current(hass, entry)["config"] else None
                 await ws.send_json({"type": "entities_config", "config": config})
             if changed or full:
                 for message in entity_share.messages(changed, until.isoformat(), full):
@@ -1058,7 +1065,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
     # The planning of the HEMS: fetched every 5 minutes, written every minute into the sensor chosen (its state: where the home
     # takes its energy in the current quarter of an hour) and into the same name ending in "_car" (what the car does)
-    planning_entity = entry.options.get(CONF_PLANNING_ENTITY, DEFAULT_PLANNING_ENTITY)
+    planning_entity = options.get(CONF_PLANNING_ENTITY, DEFAULT_PLANNING_ENTITY)
     planning = {"data": None, "quarter": None, "busy": False, "received": None}
 
     def _planning_write() -> None:
@@ -1172,7 +1179,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
     # The control of the battery: the mode entity set to the option of the source of the quarter of an hour in progress, only
     # when it changes (a manual change holds until the next one); in test mode, only written into the commands sensor
-    control = {**CONTROL_DEFAULTS, **{k: v for k, v in entry.options.items() if k in CONTROL_DEFAULTS or k == CONF_CONTROL_MODE_ENTITY}}
+    control = {**CONTROL_DEFAULTS, **{k: v for k, v in options.items() if k in CONTROL_DEFAULTS or k == CONF_CONTROL_MODE_ENTITY}}
     control_entity = control.get(CONF_CONTROL_MODE_ENTITY)
     control_options = {
         "charge_grid": control[CONF_CONTROL_CHARGE_GRID],
@@ -1244,7 +1251,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
     # The control of the charging stations: the station of the car the planning charges (its name in the planning), through
     # the driver of its brand (decisions in drivers/control.py)
-    chargers_control = {**CHARGERS_CONTROL_DEFAULTS, **{k: v for k, v in entry.options.items() if k in CHARGERS_CONTROL_DEFAULTS}}
+    chargers_control = {**CHARGERS_CONTROL_DEFAULTS, **{k: v for k, v in options.items() if k in CHARGERS_CONTROL_DEFAULTS}}
 
     def _charger_log(name: str, command: str, reason: str, test: bool, **extra) -> None:
         _hems_log("ev", command, reason, name, test, status=extra.get("status"), currentA=extra.get("current_a"),
@@ -1501,6 +1508,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     async def _push(title: str, message: str, actions: list[dict] | None = None) -> None:
         """In Home Assistant, and on every phone of its app (the notify services mobile_app_…), with the buttons that change
         the settings of the charge (actions) on the phones."""
+        if secondary:
+            return
         persistent_notification.async_create(hass, message, title, f"{DOMAIN}_next_charge")
         # A touch opens the Cockpit on the card of the cars (url: iPhone, clickAction: Android): the alert is not lost, every choice
         # is there; the buttons stay for a long press
@@ -1574,7 +1583,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             return
         hass.async_create_task(_change_charge(mode, typed, f"Prix max. changé : {price_words(typed)}."))
 
-    entry.async_on_unload(hass.bus.async_listen("mobile_app_notification_action", _notification_action))
+    if not secondary:
+        entry.async_on_unload(hass.bus.async_listen("mobile_app_notification_action", _notification_action))
 
     # The test of a station (action aper_hems.test_charger): the real station driven step by step, the report in a
     # notification; the control waits meanwhile
@@ -1622,8 +1632,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             f"{icon[ok]} {text}" for ok, text in steps)
         persistent_notification.async_create(hass, message, f"{title} : {name}", f"{DOMAIN}_test_charger")
 
-    hass.services.async_register(DOMAIN, "test_charger", _test_charger)
-    entry.async_on_unload(lambda: hass.services.async_remove(DOMAIN, "test_charger"))
+    if not secondary:
+        hass.services.async_register(DOMAIN, "test_charger", _test_charger)
+        entry.async_on_unload(lambda: hass.services.async_remove(DOMAIN, "test_charger"))
 
     async def _planning_tick(_now=None):
         if not planning_entity and not control_entity and not chargers_control[CONF_CHARGERS_CONTROL]:
@@ -1728,5 +1739,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) ->
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> None:
-    await share.forget(hass)
-    await propose.forget(hass)
+    await share.forget(hass, entry)
+    await propose.forget(hass, entry)
+    hass.data.get(DOMAIN, {}).pop(f"own_{entry.entry_id}", None)

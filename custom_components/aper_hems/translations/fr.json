@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "APER HEMS",
-        "description": "Vous ne savez pas quels capteurs choisir ? Montrez d'abord vos entités à l'APER : elle vous prépare la marche à suivre.",
+        "description": "Vous ne savez pas quels capteurs choisir ? Montrez d'abord vos entités à l'APER : elle vous prépare la marche à suivre.\n\nUne installation existe déjà ici ? Celle que vous ajoutez sera une installation de test : elle lit et envoie, sans planning, pilotage ni alerte.",
         "menu_options": {
           "show": "Montrer mes entités à l'APER d'abord",
           "setup": "Configurer tout de suite"
@@ -90,7 +90,8 @@
     },
     "error": {
       "invalid_auth": "Clé API refusée. Vérifiez-la ou demandez-en une nouvelle à l'APER.",
-      "cannot_connect": "Impossible de joindre aper-association.ch. Réessayez dans un moment."
+      "cannot_connect": "Impossible de joindre aper-association.ch. Réessayez dans un moment.",
+      "key_used": "Cette clé API est celle d'une autre installation de ce Home Assistant."
     },
     "abort": {
       "already_configured": "Cette clé API est déjà configurée.",
@@ -101,7 +102,7 @@
     "step": {
       "init": {
         "title": "APER HEMS",
-        "description": "Consommateurs : {consumers} · Bornes : {chargers} · Voitures : {cars} · Batteries : {batteries} · Champs solaires : {forecasts}",
+        "description": "Installation : **{name}**\n\nConsommateurs : {consumers} · Bornes : {chargers} · Voitures : {cars} · Batteries : {batteries} · Champs solaires : {forecasts}",
         "menu_options": {
           "proposal": "Nouveau : configuration proposée par l'APER",
           "grid": "Raccordement au réseau",
@@ -418,7 +419,7 @@
       },
       "proposal": {
         "title": "Configuration proposée par l'APER",
-        "description": "Rien n'est encore changé. Comparez avec votre installation, puis cochez seulement les écrans que vous acceptez. Les valeurs sont celles de maintenant. Le pilotage n'en fait jamais partie, et rien de ce qui existe n'est supprimé.\n\n{changes}",
+        "description": "Installation : **{name}**\n\nRien n'est encore changé. Comparez avec votre installation, puis cochez seulement les écrans que vous acceptez. Les valeurs sont celles de maintenant. Le pilotage n'en fait jamais partie, et rien de ce qui existe n'est supprimé.\n\n{changes}",
         "data": {
           "accept_base": "J'ai vérifié : mesures de la maison",
           "accept_grid": "J'ai vérifié : raccordement au réseau",
@@ -432,14 +433,14 @@
       },
       "proposal_limits": {
         "title": "Limites électriques",
-        "description": "Ces limites protègent votre installation. En cas de doute, fermez cette fenêtre et demandez à votre électricien.\n\n{limits}\n\nVotre configuration actuelle est sauvegardée avant d'appliquer. Si le pilotage des bornes est actif et qu'une borne change, il repasse en mode test.",
+        "description": "Installation : **{name}**\n\nCes limites protègent votre installation. En cas de doute, fermez cette fenêtre et demandez à votre électricien.\n\n{limits}\n\nVotre configuration actuelle est sauvegardée avant d'appliquer. Si le pilotage des bornes est actif et qu'une borne change, il repasse en mode test.",
         "data": {
           "limits_agreed": "Je confirme que ces limites sont celles de mon installation"
         }
       },
       "proposal_undo": {
         "title": "Revenir à la configuration précédente",
-        "description": "La configuration remplacée le {at} est remise. Ce que vous avez changé depuis dans ces écrans est perdu. Le pilotage et la clé API ne changent pas ; si une borne change, le pilotage repasse en mode test.",
+        "description": "Installation : **{name}**\n\nLa configuration remplacée le {at} est remise. Ce que vous avez changé depuis dans ces écrans est perdu. Le pilotage et la clé API ne changent pas ; si une borne change, le pilotage repasse en mode test.",
         "data": {
           "undo_agreed": "Je veux revenir à la configuration précédente"
         }

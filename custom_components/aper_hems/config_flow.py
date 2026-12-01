@@ -25,7 +25,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import dt as dt_util
 
-from . import entities, proposal, propose, share
+from . import entities, instance, proposal, propose, share
 from .const import (
     CONF_API_KEY,
     CONF_GRID_MAX_KW,
@@ -189,12 +189,13 @@ class AperHemsOptionsFlow(OptionsFlow):
             waiting = await propose.fetch(self.hass, self.config_entry, 5)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
             waiting = None
-        undo = await propose.backup_at(self.hass) is not None
+        undo = await propose.backup_at(self.hass, self.config_entry) is not None
         return self.async_show_menu(
             step_id="init",
-            menu_options=[*(["proposal"] if waiting else []), "grid", "consumers", "chargers", "cars", "batteries", "solar_fields", "planning", "control", "chargers_control",
-                          "show_entities", *(["proposal_undo"] if undo else [])],
+            menu_options=instance.menus([*(["proposal"] if waiting else []), "grid", "consumers", "chargers", "cars", "batteries", "solar_fields", "planning", "control", "chargers_control",
+                          "show_entities", *(["proposal_undo"] if undo else [])], share.secondary(self.hass, self.config_entry)),
             description_placeholders={
+                "name": self.config_entry.title,
                 "consumers": str(len(self._items(CONF_CONSUMERS))),
                 "chargers": str(len(self._items(CONF_CHARGERS))),
                 "cars": str(len(self._items(CONF_CARS))),
@@ -212,7 +213,7 @@ class AperHemsOptionsFlow(OptionsFlow):
     # What it would change, screen by screen, each with its own box, none ticked
     async def async_step_proposal(self, user_input=None):
         if self._proposal is None:
-            self._proposal = propose.pending(self.hass)
+            self._proposal = propose.pending(self.hass, self.config_entry)
         if self._proposal is None:
             return self.async_abort(reason="proposal_gone")
         home, found = self._review()
@@ -240,7 +241,7 @@ class AperHemsOptionsFlow(OptionsFlow):
         schema[vol.Required("proposal_answer", default="accept" if offered else "refuse")] = answers
         return self.async_show_form(
             step_id="proposal", data_schema=vol.Schema(schema), errors=errors,
-            description_placeholders={"changes": "\n\n".join(proposal.text(s, found[s], home) for s in proposal.SECTIONS if s in found)})
+            description_placeholders={"name": self.config_entry.title, "changes": "\n\n".join(proposal.text(s, found[s], home) for s in proposal.SECTIONS if s in found)})
 
     # The electrical limits that would change, confirmed apart
     async def async_step_proposal_limits(self, user_input=None):
@@ -252,7 +253,7 @@ class AperHemsOptionsFlow(OptionsFlow):
             errors["limits_agreed"] = "limits_not_agreed"
         return self.async_show_form(
             step_id="proposal_limits", errors=errors, data_schema=vol.Schema({vol.Required("limits_agreed", default=False): BooleanSelector()}),
-            description_placeholders={"limits": "\n".join(f"- {line}" for line in proposal.limits(found, self._accepted))})
+            description_placeholders={"name": self.config_entry.title, "limits": "\n".join(f"- {line}" for line in proposal.limits(found, self._accepted))})
 
     # Checked again at the last moment: still proposed, the same, no charge in progress, each value still right
     async def _apply_proposal(self):
@@ -272,7 +273,7 @@ class AperHemsOptionsFlow(OptionsFlow):
         return self.async_abort(reason="proposal_applied")
 
     async def async_step_proposal_undo(self, user_input=None):
-        at = await propose.backup_at(self.hass)
+        at = await propose.backup_at(self.hass, self.config_entry)
         if at is None:
             return self.async_abort(reason="proposal_gone")
         errors = {}
@@ -286,20 +287,20 @@ class AperHemsOptionsFlow(OptionsFlow):
                 return self.async_abort(reason="proposal_undone" if done else "proposal_gone")
         return self.async_show_form(
             step_id="proposal_undo", errors=errors, data_schema=vol.Schema({vol.Required("undo_agreed", default=False): BooleanSelector()}),
-            description_placeholders={"at": f"{dt_util.as_local(at):%d.%m à %H:%M}"})
+            description_placeholders={"name": self.config_entry.title, "at": f"{dt_util.as_local(at):%d.%m à %H:%M}"})
 
     # ---------- the entities shown to the APER ----------
 
     # First those that would go, added to or removed from, then, once seen, "I agree"; kept out of the options (no reload: a charge
     # in progress is left alone)
     async def async_step_show_entities(self, user_input=None):
-        if share.until(self.hass) is not None:
+        if share.until(self.hass, self.config_entry) is not None:
             return self.async_show_menu(step_id="show_entities", menu_options=["share_stop", "share_choose"],
-                                        description_placeholders={"until": f"{dt_util.as_local(share.until(self.hass)):%d.%m à %H:%M}"})
+                                        description_placeholders={"until": f"{dt_util.as_local(share.until(self.hass, self.config_entry)):%d.%m à %H:%M}"})
         return await self.async_step_share_choose()
 
     async def async_step_share_stop(self, user_input=None):
-        await share.stop(self.hass)
+        await share.stop(self.hass, self.config_entry)
         return self.async_abort(reason="share_stopped")
 
     async def async_step_share_choose(self, user_input=None):
@@ -311,7 +312,7 @@ class AperHemsOptionsFlow(OptionsFlow):
             return await self.async_step_share_confirm()
         any_entity = EntitySelector(EntitySelectorConfig(domain=sorted(entities.DOMAINS), multiple=True))
         # What was added and removed the last time is proposed again: an entity removed once is not shown again by mistake
-        kept = share.current(self.hass)
+        kept = share.current(self.hass, self.config_entry)
         hours = SelectSelector(SelectSelectorConfig(mode=SelectSelectorMode.DROPDOWN, options=[
             SelectOptionDict(value=str(h), label=f"{h} h") for h in entities.SHARE_HOURS]))
         return self.async_show_form(step_id="share_choose", data_schema=self.add_suggested_values_to_schema(vol.Schema({
@@ -324,7 +325,7 @@ class AperHemsOptionsFlow(OptionsFlow):
         errors = {}
         if user_input is not None:
             if user_input.get("share_agreed"):
-                until = await share.start(self.hass, self._hours, self._extra, self._excluded, self._config)
+                until = await share.start(self.hass, self.config_entry, self._hours, self._extra, self._excluded, self._config)
                 return self.async_abort(reason="share_started", description_placeholders={"until": f"{dt_util.as_local(until):%d.%m à %H:%M}"})
             errors["share_agreed"] = "share_not_agreed"
         shown, others = await share.shown(self.hass, self._extra, self._excluded)
@@ -799,6 +800,11 @@ class AperHemsConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry):
         return AperHemsOptionsFlow()
 
+    # Added beside another installation: secondary (instance.py), it drives nothing. Never the key of another one
+    def _create(self, data: dict) -> ConfigFlowResult:
+        title, data = instance.new([(e.entry_id, dict(e.data)) for e in self._async_current_entries()], data)
+        return self.async_create_entry(title=title, data=data)
+
     # Set up at once, or with the API key only, to show one's entities to the APER and be told which one goes where
     async def async_step_user(self, user_input: dict | None = None) -> ConfigFlowResult:
         return self.async_show_menu(step_id="user", menu_options=["show", "setup"])
@@ -809,10 +815,11 @@ class AperHemsConfigFlow(ConfigFlow, domain=DOMAIN):
             api_key = user_input[CONF_API_KEY].strip()
             await self.async_set_unique_id(api_key)
             self._abort_if_unique_id_configured()
+            self._async_abort_entries_match({CONF_API_KEY: api_key})
             error = await _check_api_key(self.hass, api_key)
             if not error:
                 data = {key: "" for key in _OPTIONAL_KEYS}
-                return self.async_create_entry(title="APER HEMS", data={
+                return self._create({
                     **data, CONF_GRID_ENTITY: "", CONF_GRID_IMPORT_POSITIVE: True, CONF_BATTERY_CHARGE_POSITIVE: True,
                     CONF_UPDATE_INTERVAL: DEFAULT_UPDATE_INTERVAL, CONF_API_KEY: api_key})
             errors["base"] = error
@@ -827,11 +834,12 @@ class AperHemsConfigFlow(ConfigFlow, domain=DOMAIN):
             user_input[CONF_API_KEY] = user_input[CONF_API_KEY].strip()
             await self.async_set_unique_id(user_input[CONF_API_KEY])
             self._abort_if_unique_id_configured()
+            self._async_abort_entries_match({CONF_API_KEY: user_input[CONF_API_KEY]})
             error = await _check_api_key(self.hass, user_input[CONF_API_KEY])
             if error:
                 errors["base"] = error
             else:
-                return self.async_create_entry(title="APER HEMS", data=user_input)
+                return self._create(user_input)
 
         return self.async_show_form(step_id="setup", data_schema=_user_schema(user_input), errors=errors)
 
@@ -845,6 +853,8 @@ class AperHemsConfigFlow(ConfigFlow, domain=DOMAIN):
             error = None
             if user_input[CONF_API_KEY] != entry.data.get(CONF_API_KEY):
                 error = await _check_api_key(self.hass, user_input[CONF_API_KEY])
+            if any(e.entry_id != entry.entry_id and e.data.get(CONF_API_KEY) == user_input[CONF_API_KEY] for e in self._async_current_entries()):
+                error = "key_used"
             if error:
                 errors["base"] = error
             else:

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "APER HEMS",
-        "description": "Not sure which sensors to choose? Show your entities to APER first: it prepares your instructions.",
+        "description": "Not sure which sensors to choose? Show your entities to APER first: it prepares your instructions.\n\nAlready an installation here? The one you add will be a test one: it reads and sends, without planning, control nor alerts.",
         "menu_options": {
           "show": "Show my entities to APER first",
           "setup": "Set up now"
@@ -90,7 +90,8 @@
     },
     "error": {
       "invalid_auth": "API key rejected. Check it or ask APER for a new one.",
-      "cannot_connect": "Cannot reach aper-association.ch. Try again in a moment."
+      "cannot_connect": "Cannot reach aper-association.ch. Try again in a moment.",
+      "key_used": "This API key is the one of another installation of this Home Assistant."
     },
     "abort": {
       "already_configured": "This API key is already configured.",
@@ -101,7 +102,7 @@
     "step": {
       "init": {
         "title": "APER HEMS",
-        "description": "Consumers: {consumers} · Charging stations: {chargers} · Cars: {cars} · Batteries: {batteries} · Solar fields: {forecasts}",
+        "description": "Installation: **{name}**\n\nConsumers: {consumers} · Charging stations: {chargers} · Cars: {cars} · Batteries: {batteries} · Solar fields: {forecasts}",
         "menu_options": {
           "proposal": "New: configuration proposed by APER",
           "grid": "Grid connection",
@@ -418,7 +419,7 @@
       },
       "proposal": {
         "title": "Configuration proposed by APER",
-        "description": "Nothing is changed yet. Compare with your installation, then tick only the screens you accept. The values are those of now. The control is never part of it, and nothing that exists is removed.\n\n{changes}",
+        "description": "Installation: **{name}**\n\nNothing is changed yet. Compare with your installation, then tick only the screens you accept. The values are those of now. The control is never part of it, and nothing that exists is removed.\n\n{changes}",
         "data": {
           "accept_base": "Checked: measurements of the home",
           "accept_grid": "Checked: grid connection",
@@ -432,14 +433,14 @@
       },
       "proposal_limits": {
         "title": "Electrical limits",
-        "description": "These limits protect your installation. If in doubt, close this window and ask your electrician.\n\n{limits}\n\nYour current configuration is saved first. If the control of the stations is active and a station changes, it goes back in test mode.",
+        "description": "Installation: **{name}**\n\nThese limits protect your installation. If in doubt, close this window and ask your electrician.\n\n{limits}\n\nYour current configuration is saved first. If the control of the stations is active and a station changes, it goes back in test mode.",
         "data": {
           "limits_agreed": "I confirm that these limits are those of my installation"
         }
       },
       "proposal_undo": {
         "title": "Go back to the previous configuration",
-        "description": "The configuration replaced on {at} is put back. What you changed since in these screens is lost. The control and the API key do not change; if a station changes, the control goes back in test mode.",
+        "description": "Installation: **{name}**\n\nThe configuration replaced on {at} is put back. What you changed since in these screens is lost. The control and the API key do not change; if a station changes, the control goes back in test mode.",
         "data": {
           "undo_agreed": "I want to go back to the previous configuration"
         }

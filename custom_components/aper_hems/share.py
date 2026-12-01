@@ -6,75 +6,95 @@ from __future__ import annotations
 from datetime import datetime
 
 from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import entities
+from . import entities, instance
 from .const import DOMAIN, SOLAR_FORECAST_ATTRIBUTE
 
 NOTIFICATION = "aper_hems_share"
 
 
-def _store(hass: HomeAssistant) -> Store:
-    return hass.data.setdefault(DOMAIN, {}).setdefault("share_store", Store(hass, 1, f"{DOMAIN}.share"))
+def secondary(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Whether another installation is the main one of this home (instance.py)."""
+    # The oldest first (Home Assistant keeps them in the order they were added)
+    return instance.is_secondary(entry.entry_id, [(e.entry_id, dict(e.data)) for e in hass.config_entries.async_entries(DOMAIN)])
 
 
-def current(hass: HomeAssistant) -> dict:
-    return hass.data.get(DOMAIN, {}).get("share") or {"until": None, "config": False, "extra": [], "excluded": []}
+def own(hass: HomeAssistant, entry: ConfigEntry) -> dict:
+    """What an installation keeps in memory, its own."""
+    return hass.data.setdefault(DOMAIN, {}).setdefault(f"own_{entry.entry_id}", {})
 
 
-async def _keep(hass: HomeAssistant, value: dict) -> None:
-    hass.data.setdefault(DOMAIN, {})["share"] = value
-    await _store(hass).async_save({**value, "until": value["until"].isoformat() if value["until"] else None})
+def own_key(hass: HomeAssistant, entry: ConfigEntry, name: str) -> str:
+    return instance.key(name, entry.entry_id, secondary(hass, entry))
 
 
-def _notify(hass: HomeAssistant, end: datetime) -> None:
+def own_store(hass: HomeAssistant, entry: ConfigEntry, name: str) -> Store:
+    kept = own(hass, entry)
+    if f"{name}_store" not in kept:
+        kept[f"{name}_store"] = Store(hass, 1, own_key(hass, entry, f"{DOMAIN}.{name}"))
+    return kept[f"{name}_store"]
+
+
+def current(hass: HomeAssistant, entry: ConfigEntry) -> dict:
+    return own(hass, entry).get("share") or {"until": None, "config": False, "extra": [], "excluded": []}
+
+
+async def _keep(hass: HomeAssistant, entry: ConfigEntry, value: dict) -> None:
+    own(hass, entry)["share"] = value
+    await own_store(hass, entry, "share").async_save({**value, "until": value["until"].isoformat() if value["until"] else None})
+
+
+def _notify(hass: HomeAssistant, entry: ConfigEntry, end: datetime) -> None:
     persistent_notification.async_create(
         hass, f"L'APER peut lire la liste de vos entités d'énergie et leurs valeurs, en lecture seule, jusqu'au "
-              f"{dt_util.as_local(end):%d.%m à %H:%M}. Pour arrêter avant : APER HEMS › Configurer › Montrer mes entités à l'APER.",
-        title="APER HEMS : entités montrées à l'APER", notification_id=NOTIFICATION)
+              f"{dt_util.as_local(end):%d.%m à %H:%M}. Pour arrêter avant : Paramètres › Appareils et services › APER HEMS, sur la ligne « {entry.title} », "
+              "⚙ › Montrer mes entités à l'APER.",
+        title=f"{entry.title} : entités montrées à l'APER", notification_id=own_key(hass, entry, NOTIFICATION))
 
 
-async def start(hass: HomeAssistant, hours, extra=(), excluded=(), config=False) -> datetime:
+async def start(hass: HomeAssistant, entry: ConfigEntry, hours, extra=(), excluded=(), config=False) -> datetime:
     end = entities.share_end(hours, dt_util.utcnow())
-    await _keep(hass, {"until": end, "config": config is True, "extra": list(extra), "excluded": list(excluded)})
-    _notify(hass, end)
+    await _keep(hass, entry, {"until": end, "config": config is True, "extra": list(extra), "excluded": list(excluded)})
+    _notify(hass, entry, end)
     return end
 
 
-async def stop(hass: HomeAssistant) -> None:
+async def stop(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """What the member added and removed is kept for the next time."""
-    await _keep(hass, {**current(hass), "until": None, "config": False})
-    persistent_notification.async_dismiss(hass, NOTIFICATION)
+    await _keep(hass, entry, {**current(hass, entry), "until": None, "config": False})
+    persistent_notification.async_dismiss(hass, own_key(hass, entry, NOTIFICATION))
 
 
-async def restore(hass: HomeAssistant) -> None:
+async def restore(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """After a restart of Home Assistant, a sharing that is not over goes on; a reload of the plugin changes nothing."""
-    if "share" in hass.data.setdefault(DOMAIN, {}):
+    if "share" in own(hass, entry):
         return
-    value = entities.restored(await _store(hass).async_load(), dt_util.utcnow())
-    hass.data[DOMAIN]["share"] = value
+    value = entities.restored(await own_store(hass, entry, "share").async_load(), dt_util.utcnow())
+    own(hass, entry)["share"] = value
     if value["until"]:
-        _notify(hass, value["until"])
+        _notify(hass, entry, value["until"])
 
 
-async def forget(hass: HomeAssistant) -> None:
+async def forget(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """The plugin is removed: nothing is shared nor kept."""
-    hass.data.get(DOMAIN, {}).pop("share", None)
-    persistent_notification.async_dismiss(hass, NOTIFICATION)
-    await _store(hass).async_remove()
+    own(hass, entry).pop("share", None)
+    persistent_notification.async_dismiss(hass, own_key(hass, entry, NOTIFICATION))
+    await own_store(hass, entry, "share").async_remove()
 
 
-def until(hass: HomeAssistant) -> datetime | None:
+def until(hass: HomeAssistant, entry: ConfigEntry) -> datetime | None:
     """Until when they are shared, None when they are not (any more)."""
-    end = current(hass)["until"]
+    end = current(hass, entry)["until"]
     if end is None or dt_util.utcnow() < end:
         return end
-    hass.data[DOMAIN]["share"] = {**current(hass), "until": None}
-    persistent_notification.async_dismiss(hass, NOTIFICATION)
+    own(hass, entry)["share"] = {**current(hass, entry), "until": None}
+    persistent_notification.async_dismiss(hass, own_key(hass, entry, NOTIFICATION))
     return None
 
 
@@ -100,9 +120,9 @@ def read(hass: HomeAssistant) -> list[dict]:
     return result
 
 
-async def chosen(hass: HomeAssistant, asked=()) -> dict[str, dict]:
+async def chosen(hass: HomeAssistant, entry: ConfigEntry, asked=()) -> dict[str, dict]:
     """What is sent while it is shared; chosen out of the event loop: a home may have thousands of entities."""
-    value = current(hass)
+    value = current(hass, entry)
     return await hass.async_add_executor_job(entities.catalogue, read(hass), value["extra"], value["excluded"], list(asked))
 
 
