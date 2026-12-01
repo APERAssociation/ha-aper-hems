@@ -208,6 +208,10 @@ CHARGE_SETTINGS_API_URL = f"{API_BASE_URL}/api/energydata/chargesettings"
 # What each mode would give the car plugged in by its next departure, and the departure chosen from the alert ("Auto")
 CHARGE_OPTIONS_API_URL = f"{API_BASE_URL}/api/energydata/charge-options"
 DEPARTURE_API_URL = f"{API_BASE_URL}/api/energydata/departure"
+# The configuration the APER proposes, waiting for the member to accept it or not, and their answer (/{id})
+PROPOSAL_API_URL = f"{API_BASE_URL}/api/energydata/proposal"
+# Asked again this often (the live connection says at once that there is one)
+PROPOSAL_CHECK_MINUTES = 15
 # A touch on an alert of the charge: the page of the charge, made for a phone (all the choices on one screen)
 COCKPIT_CARS_URL = f"{API_BASE_URL}/cockpit/recharge.html"
 # The log of the HEMS: what the plugin commanded (stations, battery), why, and the figures of that moment, sent every minute

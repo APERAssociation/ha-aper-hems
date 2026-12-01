@@ -145,7 +145,7 @@ class EntitySharingTests(unittest.TestCase):
 
     def test_a_sharing_goes_on_after_a_restart(self):
         kept = {"until": (self.NOW + timedelta(hours=20)).isoformat(), "extra": ["sensor.a"], "excluded": ["sensor.b"]}
-        self.assertEqual(restored(kept, self.NOW), {"until": self.NOW + timedelta(hours=20), "extra": ["sensor.a"], "excluded": ["sensor.b"]})
+        self.assertEqual(restored(kept, self.NOW), {"until": self.NOW + timedelta(hours=20), "config": False, "extra": ["sensor.a"], "excluded": ["sensor.b"]})
 
     def test_a_sharing_over_or_too_far_does_not_start_again(self):
         for until in (self.NOW - timedelta(seconds=1), self.NOW, self.NOW + timedelta(hours=25)):
@@ -153,9 +153,14 @@ class EntitySharingTests(unittest.TestCase):
             self.assertIsNone(kept["until"])
             self.assertEqual(kept["excluded"], ["sensor.b"])
 
+    def test_the_configuration_is_shown_only_when_the_member_agreed(self):
+        self.assertTrue(restored({"config": True}, self.NOW)["config"])
+        for value in (None, False, "true", 1):
+            self.assertFalse(restored({"config": value}, self.NOW)["config"])
+
     def test_an_unreadable_sharing_is_not_one(self):
         for data in (None, [], {}, {"until": None}, {"until": "x"}, {"until": 5}, {"until": "2026-12-01T21:00:00", "extra": "x"}):
-            self.assertEqual(restored(data, self.NOW), {"until": None, "extra": [], "excluded": []})
+            self.assertEqual(restored(data, self.NOW), {"until": None, "config": False, "extra": [], "excluded": []})
 
     def test_nothing_to_show_still_answers(self):
         self.assertEqual(messages([], "t", True), [{"type": "entities", "until": "t", "full": True, "items": []}])

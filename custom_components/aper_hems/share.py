@@ -23,7 +23,7 @@ def _store(hass: HomeAssistant) -> Store:
 
 
 def current(hass: HomeAssistant) -> dict:
-    return hass.data.get(DOMAIN, {}).get("share") or {"until": None, "extra": [], "excluded": []}
+    return hass.data.get(DOMAIN, {}).get("share") or {"until": None, "config": False, "extra": [], "excluded": []}
 
 
 async def _keep(hass: HomeAssistant, value: dict) -> None:
@@ -38,16 +38,16 @@ def _notify(hass: HomeAssistant, end: datetime) -> None:
         title="APER HEMS : entités montrées à l'APER", notification_id=NOTIFICATION)
 
 
-async def start(hass: HomeAssistant, hours, extra=(), excluded=()) -> datetime:
+async def start(hass: HomeAssistant, hours, extra=(), excluded=(), config=False) -> datetime:
     end = entities.share_end(hours, dt_util.utcnow())
-    await _keep(hass, {"until": end, "extra": list(extra), "excluded": list(excluded)})
+    await _keep(hass, {"until": end, "config": config is True, "extra": list(extra), "excluded": list(excluded)})
     _notify(hass, end)
     return end
 
 
 async def stop(hass: HomeAssistant) -> None:
     """What the member added and removed is kept for the next time."""
-    await _keep(hass, {**current(hass), "until": None})
+    await _keep(hass, {**current(hass), "until": None, "config": False})
     persistent_notification.async_dismiss(hass, NOTIFICATION)
 
 

@@ -103,6 +103,7 @@
         "title": "APER HEMS",
         "description": "Consumers: {consumers} · Charging stations: {chargers} · Cars: {cars} · Batteries: {batteries} · Solar fields: {forecasts}",
         "menu_options": {
+          "proposal": "New: configuration proposed by APER",
           "grid": "Grid connection",
           "consumers": "Consumers",
           "chargers": "Charging stations",
@@ -112,7 +113,8 @@
           "planning": "HEMS planning",
           "control": "Battery control",
           "chargers_control": "Charging station control",
-          "show_entities": "Show my entities to APER"
+          "show_entities": "Show my entities to APER",
+          "proposal_undo": "Go back to the previous configuration"
         }
       },
       "consumers": {
@@ -394,12 +396,14 @@
         "data": {
           "share_hours": "Duration",
           "extra_entities": "Entities to add",
-          "excluded_entities": "Entities not to show"
+          "excluded_entities": "Entities not to show",
+          "share_config": "Show my current configuration too"
         },
         "data_description": {
           "share_hours": "The sharing stops by itself at the end, and you can stop it before. It goes on after a restart of Home Assistant.",
           "extra_entities": "If a device is missing from the list (optional)",
-          "excluded_entities": "They do not leave your home (optional)"
+          "excluded_entities": "They do not leave your home (optional)",
+          "share_config": "The settings of this plugin, without the API key: APER starts from what exists (optional)"
         }
       },
       "share_confirm": {
@@ -411,17 +415,55 @@
         "data_description": {
           "share_agreed": "You can stop at any time, from this same menu. APER only keeps the description of the entities chosen for your configuration, never their values."
         }
+      },
+      "proposal": {
+        "title": "Configuration proposed by APER",
+        "description": "Nothing is changed yet. Compare with your installation, then tick only the screens you accept. The values are those of now. The control is never part of it, and nothing that exists is removed.\n\n{changes}",
+        "data": {
+          "accept_base": "Checked: measurements of the home",
+          "accept_grid": "Checked: grid connection",
+          "accept_consumers": "Checked: consumers",
+          "accept_chargers": "Checked: charging stations",
+          "accept_cars": "Checked: electric cars",
+          "accept_batteries": "Checked: solar batteries",
+          "accept_solar_fields": "Checked: solar fields",
+          "proposal_answer": "Your answer"
+        }
+      },
+      "proposal_limits": {
+        "title": "Electrical limits",
+        "description": "These limits protect your installation. If in doubt, close this window and ask your electrician.\n\n{limits}\n\nYour current configuration is saved first. If the control of the stations is active and a station changes, it goes back in test mode.",
+        "data": {
+          "limits_agreed": "I confirm that these limits are those of my installation"
+        }
+      },
+      "proposal_undo": {
+        "title": "Go back to the previous configuration",
+        "description": "The configuration replaced on {at} is put back. What you changed since in these screens is lost. The control and the API key do not change; if a station changes, the control goes back in test mode.",
+        "data": {
+          "undo_agreed": "I want to go back to the previous configuration"
+        }
       }
     },
     "error": {
       "current_range": "The maximum current must be at least the minimum current.",
       "soc_range": "The highest level must be above the lowest",
       "planning_entity": "A sensor, for example sensor.aper_hems_planning (lower case letters, digits and _).",
-      "share_not_agreed": "Tick the box to show them, or close this window."
+      "share_not_agreed": "Tick the box to show them, or close this window.",
+      "proposal_nothing": "Tick at least one screen, or choose to refuse the proposal.",
+      "limits_not_agreed": "Confirm the limits, or close this window.",
+      "undo_not_agreed": "Tick the box to go back, or close this window."
     },
     "abort": {
       "share_started": "Your entities are shown to APER until {until}. Tell APER: it prepares your instructions.",
-      "share_stopped": "Your entities are no longer shown to APER."
+      "share_stopped": "Your entities are no longer shown to APER.",
+      "proposal_gone": "This proposal is no longer valid. Open Configure again to see whether there is a new one.",
+      "proposal_refused": "Proposal refused. Nothing is changed.",
+      "proposal_same": "Your configuration is already the one proposed. Nothing is changed.",
+      "proposal_unreachable": "The APER site does not answer. Nothing is changed, try again later.",
+      "proposal_charging": "A charge is in progress. Nothing is changed: try again when it is over.",
+      "proposal_applied": "The configuration is applied. Check the live values in your Cockpit. To cancel it: Configure › Go back to the previous configuration.",
+      "proposal_undone": "The previous configuration is back."
     }
   },
   "services": {

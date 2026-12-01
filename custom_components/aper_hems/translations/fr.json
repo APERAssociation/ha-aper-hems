@@ -103,6 +103,7 @@
         "title": "APER HEMS",
         "description": "Consommateurs : {consumers} · Bornes : {chargers} · Voitures : {cars} · Batteries : {batteries} · Champs solaires : {forecasts}",
         "menu_options": {
+          "proposal": "Nouveau : configuration proposée par l'APER",
           "grid": "Raccordement au réseau",
           "consumers": "Consommateurs",
           "chargers": "Bornes de recharge",
@@ -112,7 +113,8 @@
           "planning": "Planning du HEMS",
           "control": "Pilotage de la batterie",
           "chargers_control": "Pilotage des bornes",
-          "show_entities": "Montrer mes entités à l'APER"
+          "show_entities": "Montrer mes entités à l'APER",
+          "proposal_undo": "Revenir à la configuration précédente"
         }
       },
       "consumers": {
@@ -394,12 +396,14 @@
         "data": {
           "share_hours": "Durée",
           "extra_entities": "Entités à ajouter",
-          "excluded_entities": "Entités à ne pas montrer"
+          "excluded_entities": "Entités à ne pas montrer",
+          "share_config": "Montrer aussi ma configuration actuelle"
         },
         "data_description": {
           "share_hours": "Le partage s'arrête seul à la fin, et vous pouvez l'arrêter avant. Il continue après un redémarrage de Home Assistant.",
           "extra_entities": "Si un appareil manque à la liste (facultatif)",
-          "excluded_entities": "Elles ne quittent pas votre maison (facultatif)"
+          "excluded_entities": "Elles ne quittent pas votre maison (facultatif)",
+          "share_config": "Les réglages de ce plugin, sans la clé API : l'APER part de ce qui existe déjà (facultatif)"
         }
       },
       "share_confirm": {
@@ -411,17 +415,55 @@
         "data_description": {
           "share_agreed": "Vous pouvez arrêter à tout moment, par ce même menu. L'APER ne garde que la description des entités choisies pour votre configuration, jamais leurs valeurs."
         }
+      },
+      "proposal": {
+        "title": "Configuration proposée par l'APER",
+        "description": "Rien n'est encore changé. Comparez avec votre installation, puis cochez seulement les écrans que vous acceptez. Les valeurs sont celles de maintenant. Le pilotage n'en fait jamais partie, et rien de ce qui existe n'est supprimé.\n\n{changes}",
+        "data": {
+          "accept_base": "J'ai vérifié : mesures de la maison",
+          "accept_grid": "J'ai vérifié : raccordement au réseau",
+          "accept_consumers": "J'ai vérifié : consommateurs",
+          "accept_chargers": "J'ai vérifié : bornes de recharge",
+          "accept_cars": "J'ai vérifié : voitures électriques",
+          "accept_batteries": "J'ai vérifié : batteries solaires",
+          "accept_solar_fields": "J'ai vérifié : champs solaires",
+          "proposal_answer": "Votre réponse"
+        }
+      },
+      "proposal_limits": {
+        "title": "Limites électriques",
+        "description": "Ces limites protègent votre installation. En cas de doute, fermez cette fenêtre et demandez à votre électricien.\n\n{limits}\n\nVotre configuration actuelle est sauvegardée avant d'appliquer. Si le pilotage des bornes est actif et qu'une borne change, il repasse en mode test.",
+        "data": {
+          "limits_agreed": "Je confirme que ces limites sont celles de mon installation"
+        }
+      },
+      "proposal_undo": {
+        "title": "Revenir à la configuration précédente",
+        "description": "La configuration remplacée le {at} est remise. Ce que vous avez changé depuis dans ces écrans est perdu. Le pilotage et la clé API ne changent pas ; si une borne change, le pilotage repasse en mode test.",
+        "data": {
+          "undo_agreed": "Je veux revenir à la configuration précédente"
+        }
       }
     },
     "error": {
       "current_range": "Le courant maximal doit être au moins égal au courant minimal.",
       "soc_range": "Le niveau maximal doit être plus haut que le niveau minimal",
       "planning_entity": "Un capteur, par exemple sensor.aper_hems_planning (lettres minuscules, chiffres et _).",
-      "share_not_agreed": "Cochez la case pour les montrer, ou fermez cette fenêtre."
+      "share_not_agreed": "Cochez la case pour les montrer, ou fermez cette fenêtre.",
+      "proposal_nothing": "Cochez au moins un écran, ou choisissez « Refuser la proposition ».",
+      "limits_not_agreed": "Confirmez les limites, ou fermez cette fenêtre.",
+      "undo_not_agreed": "Cochez la case pour revenir en arrière, ou fermez cette fenêtre."
     },
     "abort": {
       "share_started": "Vos entités sont montrées à l'APER jusqu'au {until}. Prévenez-la : elle prépare votre marche à suivre.",
-      "share_stopped": "Vos entités ne sont plus montrées à l'APER."
+      "share_stopped": "Vos entités ne sont plus montrées à l'APER.",
+      "proposal_gone": "Cette proposition n'est plus valable. Rouvrez « Configurer » pour voir s'il y en a une nouvelle.",
+      "proposal_refused": "Proposition refusée. Rien n'est changé.",
+      "proposal_same": "Votre configuration est déjà celle proposée. Rien n'est changé.",
+      "proposal_unreachable": "Le site de l'APER ne répond pas. Rien n'est changé, réessayez plus tard.",
+      "proposal_charging": "Une recharge est en cours. Rien n'est changé : réessayez quand elle est terminée.",
+      "proposal_applied": "La configuration est appliquée. Vérifiez les valeurs en direct dans votre Cockpit. Pour l'annuler : Configurer › Revenir à la configuration précédente.",
+      "proposal_undone": "La configuration précédente est remise."
     }
   },
   "services": {

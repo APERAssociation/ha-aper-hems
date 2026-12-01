@@ -29,7 +29,7 @@ from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
 from . import entities as entity_share
-from . import share
+from . import proposal, propose, share
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, PlugAlert, auto_message, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
 from . import drivers
@@ -70,6 +70,7 @@ from .const import (
     CHARGE_SETTINGS_API_URL,
     CHARGE_OPTIONS_API_URL,
     DEPARTURE_API_URL,
+    PROPOSAL_CHECK_MINUTES,
     COCKPIT_CARS_URL,
     CONF_BATTERIES,
     CONF_BATTERY_CAPACITY,
@@ -817,7 +818,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     # values are then sent at each change of a sensor (at most once a second) and every 10 s anyway.
     live = {"ws": None, "watching": False, "dirty": False, "busy": False, "last_sent": 0.0}
     # The entities shown to the APER, only while the member shares them and an admin looks: all of them, then those that changed
-    showing = {"on": False, "sent": None, "until": None, "chosen_at": 0.0, "asked": [], "busy": False}
+    showing = {"on": False, "sent": None, "until": None, "chosen_at": 0.0, "asked": [], "config": False, "busy": False}
 
     async def _live_connection():
         delay = LIVE_RECONNECT_MIN_SECONDS
@@ -845,8 +846,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                             # The values asked for among the others, chosen again at once
                             showing["asked"] = [e for e in message.get("asked") or [] if isinstance(e, str)]
                             showing["chosen_at"] = float("-inf")
+                            showing["config"] = message.get("config") is True
                             if not was:
                                 showing["sent"] = None
+                        elif message.get("type") == "proposal":
+                            hass.async_create_task(_proposal_check())
             except asyncio.CancelledError:
                 raise
             except aiohttp.WSServerHandshakeError as err:
@@ -893,6 +897,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         finally:
             live["busy"] = False
 
+    # A configuration proposed by the APER: only announced (propose.py), the member accepts it or not in the options
+    async def _proposal_check(_now=None):
+        await propose.check(hass, entry)
+
     async def _showing_tick(_now=None):
         ws = live["ws"]
         if ws is None or ws.closed or not showing["on"] or showing["busy"]:
@@ -924,6 +932,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                     if value != sent.get("state"):
                         before[eid] = {**sent, "state": value}
                         changed.append(before[eid])
+            # The configuration as it is, to start from: only when the member agreed, never its key
+            if full and showing["config"]:
+                config = proposal.export(dict(entry.data), dict(entry.options)) if share.current(hass)["config"] else None
+                await ws.send_json({"type": "entities_config", "config": config})
             if changed or full:
                 for message in entity_share.messages(changed, until.isoformat(), full):
                     await ws.send_json(message)
@@ -1668,6 +1680,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     entry.async_on_unload(async_track_state_change_event(hass, sorted(set(live_entities)), _live_changed))
     entry.async_on_unload(async_track_time_interval(hass, _live_tick, timedelta(seconds=1)))
     entry.async_on_unload(async_track_time_interval(hass, _showing_tick, timedelta(seconds=1)))
+    entry.async_on_unload(async_track_time_interval(hass, _proposal_check, timedelta(minutes=PROPOSAL_CHECK_MINUTES)))
     entry.async_create_background_task(hass, _live_connection(), f"{DOMAIN}_live")
     entry.async_on_unload(async_track_time_interval(hass, _send_data, interval_td))
     entry.async_on_unload(async_track_time_interval(hass, _backfill, timedelta(hours=BACKFILL_INTERVAL_HOURS)))
@@ -1699,6 +1712,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
     async def _delayed_start():
         await _planning_tick()
+        await _proposal_check()
         await asyncio.sleep(60)
         await _send_data()
         await _backfill()
@@ -1715,3 +1729,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) ->
 
 async def async_remove_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> None:
     await share.forget(hass)
+    await propose.forget(hass)

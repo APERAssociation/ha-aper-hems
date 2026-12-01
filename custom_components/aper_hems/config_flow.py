@@ -25,7 +25,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import dt as dt_util
 
-from . import entities, share
+from . import entities, proposal, propose, share
 from .const import (
     CONF_API_KEY,
     CONF_GRID_MAX_KW,
@@ -172,6 +172,9 @@ class AperHemsOptionsFlow(OptionsFlow):
         self._extra: list[str] = []
         self._hours: str | None = None
         self._excluded: list[str] = []
+        self._config = False
+        self._proposal: dict | None = None
+        self._accepted: list[str] = []
 
     def _items(self, key: str) -> list:
         return list(self.config_entry.options.get(key, []))
@@ -181,10 +184,16 @@ class AperHemsOptionsFlow(OptionsFlow):
         return self.async_create_entry(data={**self.config_entry.options, key: items})
 
     async def async_step_init(self, user_input=None):
+        # A configuration proposed by the APER first, when there is one; the one before it, once one was applied
+        try:
+            waiting = await propose.fetch(self.hass, self.config_entry, 5)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+            waiting = None
+        undo = await propose.backup_at(self.hass) is not None
         return self.async_show_menu(
             step_id="init",
-            menu_options=["grid", "consumers", "chargers", "cars", "batteries", "solar_fields", "planning", "control", "chargers_control",
-                          "show_entities"],
+            menu_options=[*(["proposal"] if waiting else []), "grid", "consumers", "chargers", "cars", "batteries", "solar_fields", "planning", "control", "chargers_control",
+                          "show_entities", *(["proposal_undo"] if undo else [])],
             description_placeholders={
                 "consumers": str(len(self._items(CONF_CONSUMERS))),
                 "chargers": str(len(self._items(CONF_CHARGERS))),
@@ -193,6 +202,91 @@ class AperHemsOptionsFlow(OptionsFlow):
                 "forecasts": str(len(self._items(CONF_SOLAR_FIELDS))),
             },
         )
+
+    # ---------- the configuration proposed by the APER ----------
+
+    def _review(self) -> tuple[dict, dict]:
+        home = propose.home(self.hass)
+        return home, proposal.review(self._proposal["proposal"], dict(self.config_entry.data), dict(self.config_entry.options), home)
+
+    # What it would change, screen by screen, each with its own box, none ticked
+    async def async_step_proposal(self, user_input=None):
+        if self._proposal is None:
+            self._proposal = propose.pending(self.hass)
+        if self._proposal is None:
+            return self.async_abort(reason="proposal_gone")
+        home, found = self._review()
+        offered = [s for s in proposal.SECTIONS if s in found and not found[s]["errors"]]
+        errors = {}
+        if user_input is not None:
+            if user_input.get("proposal_answer") == "refuse":
+                await propose.answer(self.hass, self.config_entry, self._proposal["id"], "refused", [])
+                self.hass.async_create_task(propose.check(self.hass, self.config_entry))
+                return self.async_abort(reason="proposal_refused")
+            self._accepted = [s for s in offered if user_input.get(f"accept_{s}")]
+            if not self._accepted:
+                errors["base"] = "proposal_nothing"
+            elif proposal.limits(found, self._accepted):
+                return await self.async_step_proposal_limits()
+            else:
+                return await self._apply_proposal()
+        if not found:
+            await propose.answer(self.hass, self.config_entry, self._proposal["id"], "accepted", [])
+            self.hass.async_create_task(propose.check(self.hass, self.config_entry))
+            return self.async_abort(reason="proposal_same")
+        answers = SelectSelector(SelectSelectorConfig(mode=SelectSelectorMode.LIST, options=[
+            SelectOptionDict(value="accept", label="Appliquer les écrans cochés"), SelectOptionDict(value="refuse", label="Refuser la proposition")]))
+        schema = {vol.Required(f"accept_{s}", default=False): BooleanSelector() for s in offered}
+        schema[vol.Required("proposal_answer", default="accept" if offered else "refuse")] = answers
+        return self.async_show_form(
+            step_id="proposal", data_schema=vol.Schema(schema), errors=errors,
+            description_placeholders={"changes": "\n\n".join(proposal.text(s, found[s], home) for s in proposal.SECTIONS if s in found)})
+
+    # The electrical limits that would change, confirmed apart
+    async def async_step_proposal_limits(self, user_input=None):
+        _, found = self._review()
+        errors = {}
+        if user_input is not None:
+            if user_input.get("limits_agreed"):
+                return await self._apply_proposal()
+            errors["limits_agreed"] = "limits_not_agreed"
+        return self.async_show_form(
+            step_id="proposal_limits", errors=errors, data_schema=vol.Schema({vol.Required("limits_agreed", default=False): BooleanSelector()}),
+            description_placeholders={"limits": "\n".join(f"- {line}" for line in proposal.limits(found, self._accepted))})
+
+    # Checked again at the last moment: still proposed, the same, no charge in progress, each value still right
+    async def _apply_proposal(self):
+        try:
+            waiting = await propose.fetch(self.hass, self.config_entry)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+            return self.async_abort(reason="proposal_unreachable")
+        if waiting is None or waiting["id"] != self._proposal["id"]:
+            return self.async_abort(reason="proposal_gone")
+        if propose.charging(self.hass, self.config_entry):
+            return self.async_abort(reason="proposal_charging")
+        _, found = self._review()
+        if any(s not in found or found[s]["errors"] for s in self._accepted):
+            return self.async_abort(reason="proposal_gone")
+        if not await propose.apply(self.hass, self.config_entry, found, self._accepted, self._proposal["id"]):
+            return self.async_abort(reason="proposal_same")
+        return self.async_abort(reason="proposal_applied")
+
+    async def async_step_proposal_undo(self, user_input=None):
+        at = await propose.backup_at(self.hass)
+        if at is None:
+            return self.async_abort(reason="proposal_gone")
+        errors = {}
+        if user_input is not None:
+            if not user_input.get("undo_agreed"):
+                errors["undo_agreed"] = "undo_not_agreed"
+            elif propose.charging(self.hass, self.config_entry):
+                return self.async_abort(reason="proposal_charging")
+            else:
+                done = await propose.undo(self.hass, self.config_entry)
+                return self.async_abort(reason="proposal_undone" if done else "proposal_gone")
+        return self.async_show_form(
+            step_id="proposal_undo", errors=errors, data_schema=vol.Schema({vol.Required("undo_agreed", default=False): BooleanSelector()}),
+            description_placeholders={"at": f"{dt_util.as_local(at):%d.%m à %H:%M}"})
 
     # ---------- the entities shown to the APER ----------
 
@@ -213,6 +307,7 @@ class AperHemsOptionsFlow(OptionsFlow):
             self._extra = user_input.get("extra_entities") or []
             self._excluded = user_input.get("excluded_entities") or []
             self._hours = user_input.get("share_hours")
+            self._config = bool(user_input.get("share_config"))
             return await self.async_step_share_confirm()
         any_entity = EntitySelector(EntitySelectorConfig(domain=sorted(entities.DOMAINS), multiple=True))
         # What was added and removed the last time is proposed again: an entity removed once is not shown again by mistake
@@ -222,13 +317,14 @@ class AperHemsOptionsFlow(OptionsFlow):
         return self.async_show_form(step_id="share_choose", data_schema=self.add_suggested_values_to_schema(vol.Schema({
             vol.Required("share_hours", default=str(entities.SHARE_HOURS[0])): hours,
             vol.Optional("extra_entities"): any_entity, vol.Optional("excluded_entities"): any_entity,
+            vol.Required("share_config", default=False): BooleanSelector(),
         }), {"extra_entities": kept["extra"], "excluded_entities": kept["excluded"]}))
 
     async def async_step_share_confirm(self, user_input=None):
         errors = {}
         if user_input is not None:
             if user_input.get("share_agreed"):
-                until = await share.start(self.hass, self._hours, self._extra, self._excluded)
+                until = await share.start(self.hass, self._hours, self._extra, self._excluded, self._config)
                 return self.async_abort(reason="share_started", description_placeholders={"until": f"{dt_util.as_local(until):%d.%m à %H:%M}"})
             errors["share_agreed"] = "share_not_agreed"
         shown, others = await share.shown(self.hass, self._extra, self._excluded)

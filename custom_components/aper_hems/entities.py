@@ -60,7 +60,7 @@ def restored(data, now: datetime) -> dict:
             until = None
     except (KeyError, TypeError, ValueError):
         until = None
-    return {"until": until, **choices}
+    return {"until": until, "config": data.get("config") is True, **choices}
 
 
 def words(*texts) -> set[str]:
