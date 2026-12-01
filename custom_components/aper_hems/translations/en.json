@@ -3,6 +3,24 @@
     "step": {
       "user": {
         "title": "APER HEMS",
+        "description": "Not sure which sensors to choose? Show your entities to APER first: it prepares your instructions.",
+        "menu_options": {
+          "show": "Show my entities to APER first",
+          "setup": "Set up now"
+        }
+      },
+      "show": {
+        "title": "Install with the API key",
+        "description": "Nothing is measured or controlled yet. Then, on the integration: Configure › Show my entities to APER.",
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Your personal API key, provided by APER"
+        }
+      },
+      "setup": {
+        "title": "APER HEMS",
         "description": "Set up the sending of your solar data to the APER HEMS Cockpit.\n\nPower sensors (W) give the 15-minute curves. Energy meters (kWh), optional, make them more accurate.",
         "data": {
           "api_key": "API key",
@@ -93,7 +111,8 @@
           "batteries": "Solar batteries",
           "planning": "HEMS planning",
           "control": "Battery control",
-          "chargers_control": "Charging station control"
+          "chargers_control": "Charging station control",
+          "show_entities": "Show my entities to APER"
         }
       },
       "consumers": {
@@ -360,12 +379,47 @@
           "chargers_control_test": "Test mode (sends nothing)",
           "chargers_notify": "Notifications in Home Assistant (starts, stops, refusals)"
         }
+      },
+      "show_entities": {
+        "title": "Show my entities to APER",
+        "description": "Your entities are shown to APER, read only, until {until}.",
+        "menu_options": {
+          "share_stop": "Stop now",
+          "share_choose": "Change the list or extend"
+        }
+      },
+      "share_choose": {
+        "title": "Show my entities to APER",
+        "description": "APER sees your energy entities and their values, read only, for {minutes} minutes. People, location, phones, cameras, alarm, locks and presence are left out. The next step shows the list before anything is sent.",
+        "data": {
+          "extra_entities": "Entities to add",
+          "excluded_entities": "Entities not to show"
+        },
+        "data_description": {
+          "extra_entities": "If a device is missing from the list (optional)",
+          "excluded_entities": "They do not leave your home (optional)"
+        }
+      },
+      "share_confirm": {
+        "title": "Show my entities to APER",
+        "description": "For {minutes} minutes, APER would see live the value of {count} entities:\n{entities}\n\nAnd **only the name** of {others_count} others. The value of one of them is sent only if APER asks for it, to identify it:\n{others}",
+        "data": {
+          "share_agreed": "I agree to show these entities to APER"
+        },
+        "data_description": {
+          "share_agreed": "You can stop at any time, from this same menu. Nothing is saved by the site."
+        }
       }
     },
     "error": {
       "current_range": "The maximum current must be at least the minimum current.",
       "soc_range": "The highest level must be above the lowest",
-      "planning_entity": "A sensor, for example sensor.aper_hems_planning (lower case letters, digits and _)."
+      "planning_entity": "A sensor, for example sensor.aper_hems_planning (lower case letters, digits and _).",
+      "share_not_agreed": "Tick the box to show them, or close this window."
+    },
+    "abort": {
+      "share_started": "Your entities are shown to APER until {until}. Tell APER: it prepares your instructions.",
+      "share_stopped": "Your entities are no longer shown to APER."
     }
   },
   "services": {

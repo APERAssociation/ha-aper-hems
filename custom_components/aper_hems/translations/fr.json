@@ -3,6 +3,24 @@
     "step": {
       "user": {
         "title": "APER HEMS",
+        "description": "Vous ne savez pas quels capteurs choisir ? Montrez d'abord vos entités à l'APER : elle vous prépare la marche à suivre.",
+        "menu_options": {
+          "show": "Montrer mes entités à l'APER d'abord",
+          "setup": "Configurer tout de suite"
+        }
+      },
+      "show": {
+        "title": "Installer avec la clé API",
+        "description": "Rien n'est mesuré ni commandé pour l'instant. Ensuite, sur l'intégration : Configurer › Montrer mes entités à l'APER.",
+        "data": {
+          "api_key": "Clé API"
+        },
+        "data_description": {
+          "api_key": "Votre clé API personnelle, fournie par l'APER"
+        }
+      },
+      "setup": {
+        "title": "APER HEMS",
         "description": "Configurez l'envoi de vos données solaires vers le Cockpit APER HEMS.\n\nLes capteurs de puissance (W) donnent les courbes par quart d'heure. Les compteurs d'énergie (kWh), optionnels, améliorent leur précision.",
         "data": {
           "api_key": "Clé API",
@@ -93,7 +111,8 @@
           "batteries": "Batteries solaires",
           "planning": "Planning du HEMS",
           "control": "Pilotage de la batterie",
-          "chargers_control": "Pilotage des bornes"
+          "chargers_control": "Pilotage des bornes",
+          "show_entities": "Montrer mes entités à l'APER"
         }
       },
       "consumers": {
@@ -360,12 +379,47 @@
           "chargers_control_test": "Mode test (ne commande rien)",
           "chargers_notify": "Notifications dans Home Assistant (démarrages, arrêts, refus)"
         }
+      },
+      "show_entities": {
+        "title": "Montrer mes entités à l'APER",
+        "description": "Vos entités sont montrées à l'APER, en lecture seule, jusqu'à {until}.",
+        "menu_options": {
+          "share_stop": "Arrêter maintenant",
+          "share_choose": "Changer la liste ou prolonger"
+        }
+      },
+      "share_choose": {
+        "title": "Montrer mes entités à l'APER",
+        "description": "L'APER voit vos entités d'énergie et leurs valeurs, en lecture seule, pendant {minutes} minutes. Personnes, position, téléphones, caméras, alarme, serrures et présence sont exclus. L'étape suivante montre la liste avant tout envoi.",
+        "data": {
+          "extra_entities": "Entités à ajouter",
+          "excluded_entities": "Entités à ne pas montrer"
+        },
+        "data_description": {
+          "extra_entities": "Si un appareil manque à la liste (facultatif)",
+          "excluded_entities": "Elles ne quittent pas votre maison (facultatif)"
+        }
+      },
+      "share_confirm": {
+        "title": "Montrer mes entités à l'APER",
+        "description": "Pendant {minutes} minutes, l'APER verrait en direct la valeur de {count} entités :\n{entities}\n\nEt le **nom seulement** de {others_count} autres. La valeur de l'une d'elles n'est envoyée que si l'APER la demande pour l'identifier :\n{others}",
+        "data": {
+          "share_agreed": "J'accepte de montrer ces entités à l'APER"
+        },
+        "data_description": {
+          "share_agreed": "Vous pouvez arrêter à tout moment, par ce même menu. Rien n'est enregistré par le site."
+        }
       }
     },
     "error": {
       "current_range": "Le courant maximal doit être au moins égal au courant minimal.",
       "soc_range": "Le niveau maximal doit être plus haut que le niveau minimal",
-      "planning_entity": "Un capteur, par exemple sensor.aper_hems_planning (lettres minuscules, chiffres et _)."
+      "planning_entity": "Un capteur, par exemple sensor.aper_hems_planning (lettres minuscules, chiffres et _).",
+      "share_not_agreed": "Cochez la case pour les montrer, ou fermez cette fenêtre."
+    },
+    "abort": {
+      "share_started": "Vos entités sont montrées à l'APER jusqu'à {until}. Prévenez-la : elle prépare votre marche à suivre.",
+      "share_stopped": "Vos entités ne sont plus montrées à l'APER."
     }
   },
   "services": {

@@ -28,6 +28,8 @@ from homeassistant.helpers.event import (async_call_later, async_track_state_cha
 from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
+from . import entities as entity_share
+from . import share
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, PlugAlert, auto_message, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
 from . import drivers
@@ -614,6 +616,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         return False
 
     async def _send_data(_now=None):
+        # Not set up yet (only its entities shown to the APER): nothing measured
+        if not grid_entity:
+            return
         if not hass.states.get(grid_entity):
             _LOGGER.warning("Grid entity not available")
             return
@@ -633,6 +638,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
     async def _backfill(_now=None):
         """Combler les trous des derniers jours depuis le recorder HA."""
+        if not grid_entity:
+            return
         failures = hass.data.setdefault(DOMAIN, {}).setdefault("backfill_failures", {})
 
         now = dt_util.utcnow()
@@ -808,6 +815,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     # Live: WebSocket kept open to the site. The site says when one of the member's cockpits is open;
     # values are then sent at each change of a sensor (at most once a second) and every 10 s anyway.
     live = {"ws": None, "watching": False, "dirty": False, "busy": False, "last_sent": 0.0}
+    # The entities shown to the APER, only while the member shares them and an admin looks: all of them, then those that changed
+    showing = {"on": False, "sent": None, "until": None, "chosen_at": 0.0, "asked": [], "busy": False}
 
     async def _live_connection():
         delay = LIVE_RECONNECT_MIN_SECONDS
@@ -830,6 +839,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                         if message.get("type") == "watch":
                             live["watching"] = bool(message.get("on"))
                             live["dirty"] = live["watching"]
+                        elif message.get("type") == "entities":
+                            was, showing["on"] = showing["on"], bool(message.get("on"))
+                            # The values asked for among the others, chosen again at once
+                            showing["asked"] = [e for e in message.get("asked") or [] if isinstance(e, str)]
+                            showing["chosen_at"] = float("-inf")
+                            if not was:
+                                showing["sent"] = None
             except asyncio.CancelledError:
                 raise
             except aiohttp.WSServerHandshakeError as err:
@@ -847,6 +863,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             finally:
                 live["ws"] = None
                 live["watching"] = False
+                showing["on"] = False
             if not interrupted:
                 # Closed by the site (restart, update): it is usually back within seconds
                 interrupted = True
@@ -874,6 +891,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             pass
         finally:
             live["busy"] = False
+
+    async def _showing_tick(_now=None):
+        ws = live["ws"]
+        if ws is None or ws.closed or not showing["on"] or showing["busy"]:
+            return
+        showing["busy"] = True
+        try:
+            until = share.until(hass)
+            if until is None:
+                # Not shared, or no longer: said once, then nothing more is sent
+                showing["on"] = False
+                await ws.send_json({"type": "entities", "until": None, "full": True, "items": []})
+                return
+            before, full = showing["sent"], False
+            if before is None or showing["until"] != until or hass.loop.time() - showing["chosen_at"] >= entity_share.CHOOSE_SECONDS:
+                chosen = await share.chosen(hass, showing["asked"])
+                # Started again, or an entity that came or went: all of them
+                full = showing["sent"] is None or before.keys() != chosen.keys() or showing["until"] != until
+                showing["sent"], showing["until"], showing["chosen_at"] = chosen, until, hass.loop.time()
+                changed = list(chosen.values()) if full else [e for eid, e in chosen.items() if e != before[eid]]
+            else:
+                # Only the values of those chosen, not all the entities of the home every second
+                changed = []
+                for eid, sent in before.items():
+                    # One of the others, by its name only
+                    if "state" not in sent:
+                        continue
+                    state = hass.states.get(eid)
+                    value = entity_share.item({"id": eid, "state": state.state if state else "unavailable"}).get("state")
+                    if value != sent.get("state"):
+                        before[eid] = {**sent, "state": value}
+                        changed.append(before[eid])
+            if changed or full:
+                for message in entity_share.messages(changed, until.isoformat(), full):
+                    await ws.send_json(message)
+        except (aiohttp.ClientError, ConnectionResetError, RuntimeError):
+            showing["sent"] = None
+        finally:
+            showing["busy"] = False
 
     def _read_state(entity_id):
         """Current state of an entity as Home Assistant gives it, or None if unknown."""
@@ -1610,6 +1666,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         live_entities.extend(consumer.get(CONF_SUBTRACT_ENTITIES, []))
     entry.async_on_unload(async_track_state_change_event(hass, sorted(set(live_entities)), _live_changed))
     entry.async_on_unload(async_track_time_interval(hass, _live_tick, timedelta(seconds=1)))
+    entry.async_on_unload(async_track_time_interval(hass, _showing_tick, timedelta(seconds=1)))
     entry.async_create_background_task(hass, _live_connection(), f"{DOMAIN}_live")
     entry.async_on_unload(async_track_time_interval(hass, _send_data, interval_td))
     entry.async_on_unload(async_track_time_interval(hass, _backfill, timedelta(hours=BACKFILL_INTERVAL_HOURS)))

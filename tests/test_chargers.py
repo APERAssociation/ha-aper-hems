@@ -917,6 +917,19 @@ class SunFloorTests(unittest.IsolatedAsyncioTestCase):
                 await h.tick(data, minutes=minute)
             self.assertEqual("start" in h.commands(), wanted)
 
+    async def test_auto_goes_on_following_the_sun_from_one_quarter_to_the_next(self):
+        # The member's day: plugged in, 3 kW of surplus, the planning on the sun for 30 minutes: one phase, never 16 A, never stopped
+        h = Harness(FakeEasee(status="awaiting_start", current=0), production=3300, grid=-3000, charger={**EASEE, "phases": "mono_tri"})
+        data = planning("charge", source="solar", mode="auto", charger="Easee", phases=1)
+        for minute in range(31):
+            await h.tick(data, minutes=minute)
+            taken = (h.station.current or 0) * 230.94 if h.station.status == "charging" else 0
+            h.grid = taken - 3000
+        self.assertEqual(h.station.status, "charging")
+        self.assertIn(h.station.current, (12, 13))
+        for command in ("16 A", "3 phases", "stop"):
+            self.assertNotIn(command, h.commands())
+
     async def test_auto_follows_the_live_sun_instead_of_a_grid_charge_that_may_wait(self):
         # A charge planned on the grid, 3 kW of real surplus: followed live when the departure allows it; at full power when it
         # does not, and again on the grid once the sun is gone for 5 minutes

@@ -25,6 +25,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import dt as dt_util
 
+from . import entities, share
 from .const import (
     CONF_API_KEY,
     CONF_GRID_MAX_KW,
@@ -139,7 +140,8 @@ def _user_schema(defaults: dict | None = None) -> vol.Schema:
     sensor = EntitySelector(EntitySelectorConfig(domain="sensor"))
 
     _optional_entity(schema, CONF_PRODUCTION_ENTITY, d, power)
-    schema[vol.Required(CONF_GRID_ENTITY, default=d.get(CONF_GRID_ENTITY))] = power
+    # No default when it is not set yet (a plugin installed to show its entities first)
+    schema[vol.Required(CONF_GRID_ENTITY, default=d.get(CONF_GRID_ENTITY) or vol.UNDEFINED)] = power
     schema[vol.Required(CONF_GRID_IMPORT_POSITIVE, default=d.get(CONF_GRID_IMPORT_POSITIVE, True))] = BooleanSelector()
     _optional_entity(schema, CONF_BATTERY_ENTITY, d, power)
     _optional_entity(schema, CONF_BATTERY_SOC_ENTITY, d,
@@ -167,6 +169,8 @@ class AperHemsOptionsFlow(OptionsFlow):
 
     def __init__(self):
         self._edit_index: int | None = None
+        self._extra: list[str] = []
+        self._excluded: list[str] = []
 
     def _items(self, key: str) -> list:
         return list(self.config_entry.options.get(key, []))
@@ -178,7 +182,8 @@ class AperHemsOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input=None):
         return self.async_show_menu(
             step_id="init",
-            menu_options=["grid", "consumers", "chargers", "cars", "batteries", "solar_fields", "planning", "control", "chargers_control"],
+            menu_options=["grid", "consumers", "chargers", "cars", "batteries", "solar_fields", "planning", "control", "chargers_control",
+                          "show_entities"],
             description_placeholders={
                 "consumers": str(len(self._items(CONF_CONSUMERS))),
                 "chargers": str(len(self._items(CONF_CHARGERS))),
@@ -186,6 +191,44 @@ class AperHemsOptionsFlow(OptionsFlow):
                 "batteries": str(len(self._items(CONF_BATTERIES))),
                 "forecasts": str(len(self._items(CONF_SOLAR_FIELDS))),
             },
+        )
+
+    # ---------- the entities shown to the APER ----------
+
+    # First those that would go, added to or removed from, then, once seen, "I agree"; kept out of the options (no reload: a charge
+    # in progress is left alone)
+    async def async_step_show_entities(self, user_input=None):
+        if share.until(self.hass) is not None:
+            return self.async_show_menu(step_id="show_entities", menu_options=["share_stop", "share_choose"],
+                                        description_placeholders={"until": f"{dt_util.as_local(share.until(self.hass)):%H:%M}"})
+        return await self.async_step_share_choose()
+
+    async def async_step_share_stop(self, user_input=None):
+        share.stop(self.hass)
+        return self.async_abort(reason="share_stopped")
+
+    async def async_step_share_choose(self, user_input=None):
+        if user_input is not None:
+            self._extra = user_input.get("extra_entities") or []
+            self._excluded = user_input.get("excluded_entities") or []
+            return await self.async_step_share_confirm()
+        any_entity = EntitySelector(EntitySelectorConfig(domain=sorted(entities.DOMAINS), multiple=True))
+        return self.async_show_form(step_id="share_choose", description_placeholders={"minutes": str(entities.SHARE_MINUTES)}, data_schema=vol.Schema({
+            vol.Optional("extra_entities"): any_entity, vol.Optional("excluded_entities"): any_entity}))
+
+    async def async_step_share_confirm(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            if user_input.get("share_agreed"):
+                until = share.start(self.hass, self._extra, self._excluded)
+                return self.async_abort(reason="share_started", description_placeholders={"until": f"{dt_util.as_local(until):%H:%M}"})
+            errors["share_agreed"] = "share_not_agreed"
+        shown, others = await share.shown(self.hass, self._extra, self._excluded)
+        return self.async_show_form(
+            step_id="share_confirm", errors=errors,
+            data_schema=vol.Schema({vol.Required("share_agreed", default=False): BooleanSelector()}),
+            description_placeholders={"count": str(len(shown)), "minutes": str(entities.SHARE_MINUTES), "entities": entities.preview(shown), "others_count": str(len(others)),
+                                      "others": entities.preview(others)},
         )
 
     # ---------- the connection to the grid ----------
@@ -652,7 +695,27 @@ class AperHemsConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry):
         return AperHemsOptionsFlow()
 
+    # Set up at once, or with the API key only, to show one's entities to the APER and be told which one goes where
     async def async_step_user(self, user_input: dict | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="user", menu_options=["show", "setup"])
+
+    async def async_step_show(self, user_input: dict | None = None) -> ConfigFlowResult:
+        errors = {}
+        if user_input is not None:
+            api_key = user_input[CONF_API_KEY].strip()
+            await self.async_set_unique_id(api_key)
+            self._abort_if_unique_id_configured()
+            error = await _check_api_key(self.hass, api_key)
+            if not error:
+                data = {key: "" for key in _OPTIONAL_KEYS}
+                return self.async_create_entry(title="APER HEMS", data={
+                    **data, CONF_GRID_ENTITY: "", CONF_GRID_IMPORT_POSITIVE: True, CONF_BATTERY_CHARGE_POSITIVE: True,
+                    CONF_UPDATE_INTERVAL: DEFAULT_UPDATE_INTERVAL, CONF_API_KEY: api_key})
+            errors["base"] = error
+        return self.async_show_form(step_id="show", errors=errors, data_schema=vol.Schema({
+            vol.Required(CONF_API_KEY): TextSelector(TextSelectorConfig(type="password"))}))
+
+    async def async_step_setup(self, user_input: dict | None = None) -> ConfigFlowResult:
         errors = {}
         if user_input is not None:
             for key in _OPTIONAL_KEYS:
@@ -666,7 +729,7 @@ class AperHemsConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 return self.async_create_entry(title="APER HEMS", data=user_input)
 
-        return self.async_show_form(step_id="user", data_schema=_user_schema(user_input), errors=errors)
+        return self.async_show_form(step_id="setup", data_schema=_user_schema(user_input), errors=errors)
 
     async def async_step_reconfigure(self, user_input: dict | None = None) -> ConfigFlowResult:
         entry = self._get_reconfigure_entry()
