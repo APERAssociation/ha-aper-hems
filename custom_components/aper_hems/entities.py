@@ -1,14 +1,16 @@
 """The entities a member shows to the APER, live, to be told which one goes where (menu "Montrer mes entités à l'APER").
 
-Read only, started by the member, stopped by itself after SHARE_MINUTES. The filter is here, in the member's home: what it leaves
+Read only, started by the member, stopped by itself after the time they chose (SHARE_HOURS). The filter is here, in the member's home: what it leaves
 out never leaves it. Without Home Assistant (dicts in, dicts out), so that it is tested on its own.
 """
 from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import datetime, timedelta
 
-SHARE_MINUTES = 60
+# How long the member may share, the first one by default, never longer than the last one
+SHARE_HOURS = (1, 4, 12, 24)
 # At most this many entities, sent this many per message (a message of the live connection holds 64 KB)
 MAX_ENTITIES = 3000
 # Chosen again this often (an entity that comes or goes); in between, only the values of those chosen are read
@@ -36,6 +38,29 @@ STATE_WORDS = {"status", "statut", "state", "etat", "charge", "charging", "charg
 CONTROL_WORDS = {"charge", "charging", "charger", "chargeur", "recharge", "borne", "wallbox", "easee", "battery", "batterie", "onduleur",
                  "inverter", "solar", "solaire", "pv", "hems", "current", "courant", "ampere", "amperage", "evse", "ocpp", "phase", "phases",
                  "grid", "reseau"}
+
+
+def share_end(hours, now: datetime) -> datetime:
+    """The end of a sharing started now; a time that is not one of those offered is the shortest one."""
+    try:
+        hours = int(hours)
+    except (TypeError, ValueError):
+        hours = SHARE_HOURS[0]
+    return now + timedelta(hours=hours if hours in SHARE_HOURS else SHARE_HOURS[0])
+
+
+def restored(data, now: datetime) -> dict:
+    """What was kept before a restart: the choices of the member, and the end of the sharing if it is not over (nor further away
+    than the longest one, a clock that changed)."""
+    data = data if isinstance(data, dict) else {}
+    choices = {key: [e for e in data.get(key) or [] if isinstance(e, str)] if isinstance(data.get(key), list) else [] for key in ("extra", "excluded")}
+    try:
+        until = datetime.fromisoformat(data["until"])
+        if until.tzinfo is None or not now < until <= now + timedelta(hours=SHARE_HOURS[-1]):
+            until = None
+    except (KeyError, TypeError, ValueError):
+        until = None
+    return {"until": until, **choices}
 
 
 def words(*texts) -> set[str]:

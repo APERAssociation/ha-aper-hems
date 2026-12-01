@@ -382,7 +382,7 @@
       },
       "show_entities": {
         "title": "Montrer mes entités à l'APER",
-        "description": "Vos entités sont montrées à l'APER, en lecture seule, jusqu'à {until}.",
+        "description": "Vos entités sont montrées à l'APER, en lecture seule, jusqu'au {until}.",
         "menu_options": {
           "share_stop": "Arrêter maintenant",
           "share_choose": "Changer la liste ou prolonger"
@@ -390,24 +390,26 @@
       },
       "share_choose": {
         "title": "Montrer mes entités à l'APER",
-        "description": "L'APER voit vos entités d'énergie et leurs valeurs, en lecture seule, pendant {minutes} minutes. Personnes, position, téléphones, caméras, alarme, serrures et présence sont exclus. L'étape suivante montre la liste avant tout envoi.",
+        "description": "L'APER voit vos entités d'énergie et leurs valeurs, en lecture seule, pendant la durée que vous choisissez. Personnes, position, téléphones, caméras, alarme, serrures et présence sont exclus. L'étape suivante montre la liste avant tout envoi.",
         "data": {
+          "share_hours": "Durée",
           "extra_entities": "Entités à ajouter",
           "excluded_entities": "Entités à ne pas montrer"
         },
         "data_description": {
+          "share_hours": "Le partage s'arrête seul à la fin, et vous pouvez l'arrêter avant. Il continue après un redémarrage de Home Assistant.",
           "extra_entities": "Si un appareil manque à la liste (facultatif)",
           "excluded_entities": "Elles ne quittent pas votre maison (facultatif)"
         }
       },
       "share_confirm": {
         "title": "Montrer mes entités à l'APER",
-        "description": "Pendant {minutes} minutes, l'APER verrait en direct la valeur de {count} entités :\n{entities}\n\nEt le **nom seulement** de {others_count} autres. La valeur de l'une d'elles n'est envoyée que si l'APER la demande pour l'identifier :\n{others}",
+        "description": "Pendant {hours} h, l'APER verrait en direct la valeur de {count} entités :\n{entities}\n\nEt le **nom seulement** de {others_count} autres. La valeur de l'une d'elles n'est envoyée que si l'APER la demande pour l'identifier :\n{others}",
         "data": {
           "share_agreed": "J'accepte de montrer ces entités à l'APER"
         },
         "data_description": {
-          "share_agreed": "Vous pouvez arrêter à tout moment, par ce même menu. Rien n'est enregistré par le site."
+          "share_agreed": "Vous pouvez arrêter à tout moment, par ce même menu. L'APER ne garde que la description des entités choisies pour votre configuration, jamais leurs valeurs."
         }
       }
     },
@@ -418,7 +420,7 @@
       "share_not_agreed": "Cochez la case pour les montrer, ou fermez cette fenêtre."
     },
     "abort": {
-      "share_started": "Vos entités sont montrées à l'APER jusqu'à {until}. Prévenez-la : elle prépare votre marche à suivre.",
+      "share_started": "Vos entités sont montrées à l'APER jusqu'au {until}. Prévenez-la : elle prépare votre marche à suivre.",
       "share_stopped": "Vos entités ne sont plus montrées à l'APER."
     }
   },

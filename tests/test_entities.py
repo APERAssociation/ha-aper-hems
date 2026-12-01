@@ -10,6 +10,7 @@ import sys
 import time
 import types
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1] / "custom_components" / "aper_hems"
@@ -18,7 +19,7 @@ if "aper_hems" not in sys.modules:
     package.__path__ = [str(PACKAGE)]
     sys.modules["aper_hems"] = package
 
-from aper_hems.entities import CHUNK, MAX_ENTITIES, catalogue, item, messages, shown  # noqa: E402
+from aper_hems.entities import CHUNK, MAX_ENTITIES, SHARE_HOURS, catalogue, item, messages, restored, share_end, shown  # noqa: E402
 
 
 def entity(eid, state="1", **more):
@@ -134,6 +135,27 @@ class EntitySharingTests(unittest.TestCase):
     def test_only_what_is_useful_is_sent_of_an_entity(self):
         sent = messages([item(entity("sensor.a", "1", unit="W", attributes={"address": "chez moi"}, latitude=46.5))], "t", False)
         self.assertEqual(sent, [{"type": "entities", "until": "t", "full": False, "items": [{"id": "sensor.a", "state": "1", "unit": "W"}]}])
+
+    NOW = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)
+
+    def test_the_member_chooses_how_long_up_to_a_day(self):
+        self.assertEqual([share_end(str(h), self.NOW) - self.NOW for h in SHARE_HOURS], [timedelta(hours=h) for h in (1, 4, 12, 24)])
+        for wrong in (None, "", "x", "48", -1, 1000):
+            self.assertEqual(share_end(wrong, self.NOW), self.NOW + timedelta(hours=1))
+
+    def test_a_sharing_goes_on_after_a_restart(self):
+        kept = {"until": (self.NOW + timedelta(hours=20)).isoformat(), "extra": ["sensor.a"], "excluded": ["sensor.b"]}
+        self.assertEqual(restored(kept, self.NOW), {"until": self.NOW + timedelta(hours=20), "extra": ["sensor.a"], "excluded": ["sensor.b"]})
+
+    def test_a_sharing_over_or_too_far_does_not_start_again(self):
+        for until in (self.NOW - timedelta(seconds=1), self.NOW, self.NOW + timedelta(hours=25)):
+            kept = restored({"until": until.isoformat(), "excluded": ["sensor.b"]}, self.NOW)
+            self.assertIsNone(kept["until"])
+            self.assertEqual(kept["excluded"], ["sensor.b"])
+
+    def test_an_unreadable_sharing_is_not_one(self):
+        for data in (None, [], {}, {"until": None}, {"until": "x"}, {"until": 5}, {"until": "2026-12-01T21:00:00", "extra": "x"}):
+            self.assertEqual(restored(data, self.NOW), {"until": None, "extra": [], "excluded": []})
 
     def test_nothing_to_show_still_answers(self):
         self.assertEqual(messages([], "t", True), [{"type": "entities", "until": "t", "full": True, "items": []}])

@@ -170,6 +170,7 @@ class AperHemsOptionsFlow(OptionsFlow):
     def __init__(self):
         self._edit_index: int | None = None
         self._extra: list[str] = []
+        self._hours: str | None = None
         self._excluded: list[str] = []
 
     def _items(self, key: str) -> list:
@@ -200,34 +201,41 @@ class AperHemsOptionsFlow(OptionsFlow):
     async def async_step_show_entities(self, user_input=None):
         if share.until(self.hass) is not None:
             return self.async_show_menu(step_id="show_entities", menu_options=["share_stop", "share_choose"],
-                                        description_placeholders={"until": f"{dt_util.as_local(share.until(self.hass)):%H:%M}"})
+                                        description_placeholders={"until": f"{dt_util.as_local(share.until(self.hass)):%d.%m à %H:%M}"})
         return await self.async_step_share_choose()
 
     async def async_step_share_stop(self, user_input=None):
-        share.stop(self.hass)
+        await share.stop(self.hass)
         return self.async_abort(reason="share_stopped")
 
     async def async_step_share_choose(self, user_input=None):
         if user_input is not None:
             self._extra = user_input.get("extra_entities") or []
             self._excluded = user_input.get("excluded_entities") or []
+            self._hours = user_input.get("share_hours")
             return await self.async_step_share_confirm()
         any_entity = EntitySelector(EntitySelectorConfig(domain=sorted(entities.DOMAINS), multiple=True))
-        return self.async_show_form(step_id="share_choose", description_placeholders={"minutes": str(entities.SHARE_MINUTES)}, data_schema=vol.Schema({
-            vol.Optional("extra_entities"): any_entity, vol.Optional("excluded_entities"): any_entity}))
+        # What was added and removed the last time is proposed again: an entity removed once is not shown again by mistake
+        kept = share.current(self.hass)
+        hours = SelectSelector(SelectSelectorConfig(mode=SelectSelectorMode.DROPDOWN, options=[
+            SelectOptionDict(value=str(h), label=f"{h} h") for h in entities.SHARE_HOURS]))
+        return self.async_show_form(step_id="share_choose", data_schema=self.add_suggested_values_to_schema(vol.Schema({
+            vol.Required("share_hours", default=str(entities.SHARE_HOURS[0])): hours,
+            vol.Optional("extra_entities"): any_entity, vol.Optional("excluded_entities"): any_entity,
+        }), {"extra_entities": kept["extra"], "excluded_entities": kept["excluded"]}))
 
     async def async_step_share_confirm(self, user_input=None):
         errors = {}
         if user_input is not None:
             if user_input.get("share_agreed"):
-                until = share.start(self.hass, self._extra, self._excluded)
-                return self.async_abort(reason="share_started", description_placeholders={"until": f"{dt_util.as_local(until):%H:%M}"})
+                until = await share.start(self.hass, self._hours, self._extra, self._excluded)
+                return self.async_abort(reason="share_started", description_placeholders={"until": f"{dt_util.as_local(until):%d.%m à %H:%M}"})
             errors["share_agreed"] = "share_not_agreed"
         shown, others = await share.shown(self.hass, self._extra, self._excluded)
         return self.async_show_form(
             step_id="share_confirm", errors=errors,
             data_schema=vol.Schema({vol.Required("share_agreed", default=False): BooleanSelector()}),
-            description_placeholders={"count": str(len(shown)), "minutes": str(entities.SHARE_MINUTES), "entities": entities.preview(shown), "others_count": str(len(others)),
+            description_placeholders={"count": str(len(shown)), "hours": str(self._hours), "entities": entities.preview(shown), "others_count": str(len(others)),
                                       "others": entities.preview(others)},
         )
 

@@ -390,24 +390,26 @@
       },
       "share_choose": {
         "title": "Show my entities to APER",
-        "description": "APER sees your energy entities and their values, read only, for {minutes} minutes. People, location, phones, cameras, alarm, locks and presence are left out. The next step shows the list before anything is sent.",
+        "description": "APER sees your energy entities and their values, read only, for as long as you choose. People, location, phones, cameras, alarm, locks and presence are left out. The next step shows the list before anything is sent.",
         "data": {
+          "share_hours": "Duration",
           "extra_entities": "Entities to add",
           "excluded_entities": "Entities not to show"
         },
         "data_description": {
+          "share_hours": "The sharing stops by itself at the end, and you can stop it before. It goes on after a restart of Home Assistant.",
           "extra_entities": "If a device is missing from the list (optional)",
           "excluded_entities": "They do not leave your home (optional)"
         }
       },
       "share_confirm": {
         "title": "Show my entities to APER",
-        "description": "For {minutes} minutes, APER would see live the value of {count} entities:\n{entities}\n\nAnd **only the name** of {others_count} others. The value of one of them is sent only if APER asks for it, to identify it:\n{others}",
+        "description": "For {hours} h, APER would see live the value of {count} entities:\n{entities}\n\nAnd **only the name** of {others_count} others. The value of one of them is sent only if APER asks for it, to identify it:\n{others}",
         "data": {
           "share_agreed": "I agree to show these entities to APER"
         },
         "data_description": {
-          "share_agreed": "You can stop at any time, from this same menu. Nothing is saved by the site."
+          "share_agreed": "You can stop at any time, from this same menu. APER only keeps the description of the entities chosen for your configuration, never their values."
         }
       }
     },

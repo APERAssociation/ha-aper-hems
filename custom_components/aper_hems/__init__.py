@@ -419,6 +419,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     # Reloading the integration (after a change of settings, or to resend data) tries every gap again: the failures
     # counted by the backfill are forgotten, otherwise only a restart of Home Assistant would clear them
     hass.data.setdefault(DOMAIN, {})["backfill_failures"] = {}
+    await share.restore(hass)
     production_entity = entry.data.get(CONF_PRODUCTION_ENTITY, "")
     grid_entity = entry.data[CONF_GRID_ENTITY]
     grid_import_positive = entry.data.get(CONF_GRID_IMPORT_POSITIVE, True)
@@ -1710,3 +1711,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 async def async_unload_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> bool:
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> None:
+    await share.forget(hass)
