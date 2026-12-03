@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-from . import drivers, proposal, share
+from . import drivers, instance, proposal, share
 from .const import CONF_API_KEY, CONF_CHARGER_BRAND, CONF_CHARGER_PLUGGED_ENTITY, CONF_CHARGER_POWER_ENTITY, CONF_CHARGERS, PROPOSAL_API_URL
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,8 +57,8 @@ async def fetch(hass: HomeAssistant, entry: ConfigEntry, seconds: int = 20) -> d
         persistent_notification.async_dismiss(hass, share.own_key(hass, entry, NOTIFICATION))
     elif before is None or before["id"] != found["id"]:
         persistent_notification.async_create(
-            hass, "L'APER vous propose une configuration. **Rien n'est changé** : ouvrez Paramètres › Appareils et services › APER HEMS, "
-                  f"sur la ligne « {entry.title} » touchez ⚙, puis « Nouveau : configuration proposée par l'APER », pour la vérifier et l'accepter ou la refuser.",
+            hass, "L'APER vous propose une configuration. **Rien n'est changé.** "
+                  f"[Ouvrir APER HEMS]({instance.PAGE}), puis sur la ligne « {entry.title} » touchez ⚙, puis « Nouveau : configuration proposée par l'APER », pour la vérifier et l'accepter ou la refuser.",
             title=f"{entry.title} : configuration proposée", notification_id=share.own_key(hass, entry, NOTIFICATION))
     return found
 

@@ -160,6 +160,9 @@ START_TRIES = 5
 # few seconds), and raised again only when this margin is left under it (no going up and down)
 GRID_PROTECT_SECONDS = 5
 GRID_RAISE_MARGIN_W = 300
+# A charge on the grid starts at the lowest current, then goes up by this much each minute at most (6 → 10 → 14 → 16 A): the
+# grid shows what the car really takes before more is asked, never a jump of 11 kW on a house already loaded
+RAMP_STEP_A = 4
 # The voltage of a phase, to turn the solar surplus into amperes: 400 V between phases, 400 / √3 ≈ 230.9 V to the neutral
 # (a three-phase station takes √3 × 400 V = 692.8 W per ampere)
 PHASE_VOLTS = 400 / 3 ** 0.5

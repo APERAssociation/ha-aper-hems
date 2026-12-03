@@ -858,6 +858,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                                 showing["sent"] = None
                         elif message.get("type") == "proposal":
                             hass.async_create_task(_proposal_check())
+                        elif message.get("type") == "planning":
+                            # A setting of the charge changed in the Cockpit: the planning asked again at once, not at the next
+                            # quarter of an hour (a charge "Tout de suite" turned back to "Auto" ran on up to 15 minutes)
+                            planning["quarter"] = None
+                            hass.async_create_task(_planning_tick())
             except asyncio.CancelledError:
                 raise
             except aiohttp.WSServerHandshakeError as err:

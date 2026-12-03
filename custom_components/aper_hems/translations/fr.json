@@ -3,14 +3,14 @@
     "step": {
       "user": {
         "title": "APER HEMS",
-        "description": "Vous ne savez pas quels capteurs choisir ? Montrez d'abord vos entités à l'APER : elle vous prépare la marche à suivre.\n\nUne installation existe déjà ici ? Celle que vous ajoutez sera une installation de test : elle lit et envoie, sans planning, pilotage ni alerte.",
+        "description": "Le plus simple : donnez seulement votre clé API. L'APER vous propose ensuite la configuration, que vous vérifiez et acceptez.\n\nUne installation existe déjà ici ? Celle que vous ajoutez sera une installation de test : elle lit et envoie, sans planning, pilotage ni alerte.",
         "menu_options": {
-          "show": "Montrer mes entités à l'APER d'abord",
-          "setup": "Configurer tout de suite"
+          "show": "Commencer avec ma clé API seulement (recommandé)",
+          "setup": "Choisir moi-même tous les capteurs maintenant"
         }
       },
       "show": {
-        "title": "Installer avec la clé API",
+        "title": "Installer avec la clé API seulement",
         "description": "Rien n'est mesuré ni commandé pour l'instant. Ensuite, sur l'intégration : Configurer › Montrer mes entités à l'APER.",
         "data": {
           "api_key": "Clé API"

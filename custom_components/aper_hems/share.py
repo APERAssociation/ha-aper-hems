@@ -53,7 +53,7 @@ async def _keep(hass: HomeAssistant, entry: ConfigEntry, value: dict) -> None:
 def _notify(hass: HomeAssistant, entry: ConfigEntry, end: datetime) -> None:
     persistent_notification.async_create(
         hass, f"L'APER peut lire la liste de vos entités d'énergie et leurs valeurs, en lecture seule, jusqu'au "
-              f"{dt_util.as_local(end):%d.%m à %H:%M}. Pour arrêter avant : Paramètres › Appareils et services › APER HEMS, sur la ligne « {entry.title} », "
+              f"{dt_util.as_local(end):%d.%m à %H:%M}. Rien à faire ici. Pour arrêter avant : [ouvrir APER HEMS]({instance.PAGE}), puis sur la ligne « {entry.title} », "
               "⚙ › Montrer mes entités à l'APER.",
         title=f"{entry.title} : entités montrées à l'APER", notification_id=own_key(hass, entry, NOTIFICATION))
 

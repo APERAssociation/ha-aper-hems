@@ -22,11 +22,13 @@ Home Assistant, jusqu'à 45 jours en arrière.
 
 ## Installation
 
-### Avec HACS
+### Avec le Marketplace de Home Assistant (2026.11 et plus récent ; il remplace HACS)
 
-1. HACS → menu ⋮ → **Dépôts personnalisés** → ajoutez `https://github.com/APERAssociation/ha-aper-hems`,
-   catégorie **Intégration**.
-2. Recherchez **APER HEMS**, installez, puis redémarrez Home Assistant.
+1. **Paramètres → Marketplace → Ajouter à partir d'un lien** (*Add from link*), collez
+   `https://github.com/APERAssociation/ha-aper-hems`, puis **Ajouter**. Une connexion à un compte GitHub (gratuit) peut être demandée.
+2. Ouvrez **APER HEMS** et touchez **Installer**.
+
+Sur une version plus ancienne, avec HACS : menu ⋮ → **Dépôts personnalisés**, la même adresse, catégorie **Intégration**, puis redémarrez.
 
 ### À la main
 
@@ -36,19 +38,24 @@ Home Assistant, puis redémarrez Home Assistant.
 ## Configuration
 
 1. **Paramètres → Appareils et services → Ajouter une intégration → APER HEMS**.
-2. Renseignez :
-   - **Réseau (W)** : positif = import, négatif = export (décochez « Positif = import réseau » si c'est l'inverse) ;
-   - **Production solaire (W)**, **Batterie (W)** (positif = charge) et **état de charge (%)**, si vous en avez ;
-   - les **compteurs d'énergie (kWh)**, optionnels mais plus précis que les capteurs de puissance ;
-   - votre **clé API**.
-3. Pour ajouter, modifier ou supprimer des consommateurs : bouton **Configurer** de l'intégration.
-   Les « entités à soustraire » évitent de compter deux fois un appareil déjà mesuré par un autre capteur.
+2. **Commencer avec ma clé API seulement** (recommandé) : l'APER vous propose ensuite la configuration, que vous vérifiez et acceptez
+   écran par écran (⚙ → Configuration proposée par l'APER). Ou choisissez vous-même tous les capteurs.
+3. Les réglages se modifient par **⚙** (consommateurs, bornes, voitures, batteries…) et par **⋮ → Reconfigurer** (mesures de la maison).
 
-Les réglages se modifient ensuite par **⋮ → Reconfigurer**.
+Une seconde installation dans le même Home Assistant est une installation de test : elle lit et envoie, sans planning, pilotage ni alerte.
 
 ## Données envoyées
 
-Uniquement les valeurs des capteurs choisis et la météo de votre domicile, agrégées par quart d'heure, vers `aper-association.ch`, avec votre clé API. Votre position ne quitte Home Assistant que vers Open-Meteo, arrondie à environ 1 km, pour obtenir la météo.
-Aucune autre donnée de Home Assistant n'est transmise.
+Vers `aper-association.ch`, avec votre clé API :
+
+- les valeurs des capteurs que vous avez choisis et la météo de votre domicile, par quart d'heure ; en direct pendant que votre Cockpit
+  est ouvert ; l'état des bornes, voitures et batteries que vous avez configurées ; ce que le plugin a commandé, et pourquoi ;
+- **seulement si vous le demandez** (« Montrer mes entités à l'APER »), pendant la durée que vous choisissez, 24 heures au plus : vos entités
+  d'énergie et leurs valeurs, le nom des autres entités utiles à la configuration (la valeur de l'une d'elles seulement si l'APER la demande)
+  et, si vous cochez la case, vos réglages sans la clé API. La liste est montrée avant l'envoi. Personnes, position, téléphones, caméras,
+  alarme, serrures et présence sont exclus. L'APER garde la description des entités choisies pour votre configuration, jamais leurs valeurs.
+
+L'APER ne peut rien changer dans votre Home Assistant : une configuration proposée n'est appliquée que si vous l'acceptez.
+Votre position ne quitte Home Assistant que vers Open-Meteo, arrondie à environ 1 km, pour obtenir la météo.
 
 Météo : données [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), demandées par votre Home Assistant.

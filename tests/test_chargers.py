@@ -77,6 +77,10 @@ class FakeWallbox:
         elif service == "set_value":
             self.current = int(data["value"])
 
+    def actions(self) -> list[str]:
+        """The commands without the currents (a charge on the grid starts at the lowest, then goes up step by step)"""
+        return [word for word in self.sent() if not word.endswith(" A")]
+
     def sent(self) -> list[str]:
         """The commands, in words: start, stop, 9 A…"""
         words = []
@@ -149,6 +153,9 @@ class FakeEasee:
             self.current = int(data["current"])
         elif service == "set_charger_phase_mode":
             self.phase_mode = data["phase_mode"]
+
+    def actions(self) -> list[str]:
+        return [word for word in self.sent() if not word.endswith(" A")]
 
     def sent(self) -> list[str]:
         words = []
@@ -228,18 +235,22 @@ class DriverTests(unittest.TestCase):
 
 
 class ControlTests(unittest.IsolatedAsyncioTestCase):
-    async def test_starts_at_full_power_when_the_planning_charges(self):
-        h = Harness(FakeWallbox(status="Preparing", current=6))
+    async def test_starts_at_the_lowest_then_goes_up_to_full_power(self):
+        h = Harness(FakeWallbox(status="Preparing", current=16))
         await h.tick(planning("charge"))
-        # Its current first: it starts at the current it had
-        self.assertEqual(h.station.sent(), ["16 A", "start"])
+        # Its current first, the lowest: the grid sees what the car takes before more is asked
+        self.assertEqual(h.station.sent(), ["6 A", "start"])
         self.assertEqual(h.station.status, "Charging")
+        # Then 4 A more each minute, up to the highest
+        for minute in (1, 2, 3, 4):
+            await h.tick(planning("charge"), minutes=minute)
+        self.assertEqual(h.station.sent(), ["6 A", "start", "10 A", "14 A", "16 A"])
 
     async def test_stops_when_the_planning_stops(self):
         h = Harness(FakeWallbox(status="Preparing"))
         await h.tick(planning("charge"))
         await h.tick(planning("wait"), minutes=1)
-        self.assertEqual(h.station.sent(), ["start", "stop"])
+        self.assertEqual(h.station.actions(), ["start", "stop"])
         self.assertEqual(h.station.status, "Finishing")
 
     async def test_restarts_from_finishing_at_the_next_slot(self):
@@ -247,13 +258,13 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(planning("charge"))
         await h.tick(planning("wait"), minutes=1)
         await h.tick(planning("charge"), minutes=2)
-        self.assertEqual(h.station.sent(), ["start", "stop", "start"])
+        self.assertEqual(h.station.actions(), ["start", "stop", "start"])
 
     async def test_does_nothing_more_while_the_planning_does_not_change(self):
         h = Harness(FakeWallbox(status="Preparing"))
         for minute in range(5):
             await h.tick(planning("charge"), minutes=minute)
-        self.assertEqual(h.station.sent(), ["start"])
+        self.assertEqual(h.station.actions(), ["start"])
 
     async def test_a_charge_that_ends_by_itself_is_started_again(self):
         h = Harness(FakeWallbox(status="Preparing"))
@@ -262,7 +273,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         # The transaction ended by the station (its switch still on), the car still plugged in: never tried again before
         h.station.status = "Preparing"
         await h.tick(planning("charge"), minutes=2)
-        self.assertEqual(h.station.sent(), ["start", "start"])
+        self.assertEqual(h.station.actions(), ["start", "start"])
         self.assertEqual(h.station.status, "Charging")
         self.assertTrue(h.log[-1][1].startswith("Relance"))
 
@@ -285,7 +296,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         h.station.status = "Finishing"
         await h.tick(planning("charge"), minutes=2)
         await h.tick(planning("charge"), minutes=6)
-        self.assertEqual(h.station.sent(), ["start"])
+        self.assertEqual(h.station.actions(), ["start"])
 
     async def test_a_charge_the_settings_do_not_want_is_stopped(self):
         h = Harness(FakeWallbox(status="Preparing"))
@@ -315,7 +326,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(h.station.sent(), [])
         h.station.status = "Preparing"
         await h.tick(planning("charge"), minutes=1)
-        self.assertEqual(h.station.sent(), ["16 A", "start"])
+        self.assertEqual(h.station.sent(), ["start"])
 
     async def test_no_car_charging_no_regulation_for_the_connection(self):
         # A charge planned, the car not plugged in, the house importing a lot (the battery charging on the grid): nothing sent
@@ -354,7 +365,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("attente débranchement", h.commands())
         await h.tick(planning("wait"), minutes=7)
         await h.tick(planning("charge"), minutes=8)
-        self.assertEqual(h.station.sent(), ["start"])
+        self.assertEqual(h.station.actions(), ["start"])
         h.station.status = "Available"
         await h.tick(planning("charge"), minutes=9)
         self.assertIn("nouveau cycle", h.commands())
@@ -363,7 +374,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         # Its status entity unavailable: the start tried all the same
         h = Harness(FakeWallbox(status="unavailable", current=16))
         await h.tick(planning("charge"))
-        self.assertEqual(h.station.sent(), ["start"])
+        self.assertEqual(h.station.actions(), ["start"])
         self.assertNotIn("attente débranchement", h.commands())
 
     async def test_starts_again_after_a_pause_of_the_planning(self):
@@ -373,7 +384,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(planning("none"), minutes=1)
         h.station.status = "SuspendedEVSE"
         await h.tick(planning("charge"), minutes=2)
-        self.assertEqual(h.station.sent(), ["start", "stop", "start"])
+        self.assertEqual(h.station.actions(), ["start", "stop", "start"])
         self.assertNotIn("attente débranchement", h.commands())
 
     async def test_a_car_waking_up_after_the_start_is_not_blocked(self):
@@ -387,7 +398,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(planning("charge"), minutes=3)
         await h.tick(planning("wait"), minutes=4)
         self.assertNotIn("attente débranchement", h.commands())
-        self.assertEqual(h.station.sent(), ["start", "stop"])
+        self.assertEqual(h.station.actions(), ["start", "stop"])
 
     async def test_solar_first_follows_the_surplus(self):
         # Charging at 6 A (4157 W), 2000 W exported, the battery charging 1000 W: 7157 W → 10 A
@@ -419,7 +430,10 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
     async def test_from_the_grid_full_power(self):
         h = Harness(FakeWallbox(status="Charging", current=6), production=9000, grid=-2000)
         await h.tick(planning("charge", source="grid", mode="solar_first"))
-        self.assertEqual(h.station.sent(), ["16 A"])
+        await h.tick(planning("charge", source="grid", mode="solar_first"), minutes=1)
+        await h.tick(planning("charge", source="grid", mode="solar_first"), minutes=2)
+        # Step by step: never a jump of 11 kW
+        self.assertEqual(h.station.sent(), ["10 A", "14 A", "16 A"])
 
     async def test_after_a_restart_a_charge_in_progress_goes_on(self):
         # Home Assistant restarted in the middle of a slot: the station already charges
@@ -447,7 +461,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(planning("charge"), test=True)
         await h.tick(planning("charge"), minutes=1, test=True)
         self.assertEqual(h.station.sent(), [])
-        self.assertEqual(h.commands(), ["16 A", "start"])
+        self.assertEqual(h.commands(), ["6 A", "start"])
 
     async def test_a_start_the_station_did_not_follow_is_tried_again(self):
         # The command goes through, the station stays Preparing (its switch back off): started again two minutes later
@@ -455,9 +469,9 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(planning("charge"))
         h.station.status, h.station.switch = "Preparing", "off"
         await h.tick(planning("charge"), minutes=1)
-        self.assertEqual(h.station.sent(), ["start"])
+        self.assertEqual(h.station.actions(), ["start"])
         await h.tick(planning("charge"), minutes=2)
-        self.assertEqual(h.station.sent(), ["start", "start"])
+        self.assertEqual(h.station.actions(), ["start", "start"])
         self.assertIn("Nouvel essai", h.log[-1][1])
         self.assertEqual(h.station.status, "Charging")
 
@@ -466,7 +480,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         for minute in range(0, 14):
             await h.tick(planning("charge"), minutes=minute)
             h.station.status, h.station.switch = "Preparing", "off"
-        self.assertEqual(h.station.sent(), ["start"] * 5)
+        self.assertEqual(h.station.actions(), ["start"] * 5)
         self.assertIn("attente débranchement", h.commands())
 
     async def test_a_refused_start_is_tried_again(self):
@@ -477,7 +491,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("start refusé", "refusé"), h.log)
         station.refuse = False
         await h.tick(planning("charge"), minutes=1)
-        self.assertEqual(station.sent(), ["start", "start"])
+        self.assertEqual(station.actions(), ["start", "start"])
         self.assertEqual(station.status, "Charging")
 
 
@@ -490,7 +504,8 @@ class EaseeTests(unittest.IsolatedAsyncioTestCase):
     async def test_resumes_at_full_power_when_the_planning_charges(self):
         h = self.harness(FakeEasee(status="awaiting_start", current=10))
         await h.tick(planning("charge", charger="Easee"))
-        self.assertEqual(h.station.sent(), ["16 A", "resume"])
+        # The lowest first, 7 A at least for an Easee (its firmware waits at 6 A)
+        self.assertEqual(h.station.sent(), ["6 A", "7 A", "resume"])
         self.assertEqual(h.station.status, "charging")
 
     async def test_a_start_at_6_a_goes_up_to_7_a_first(self):
@@ -507,12 +522,12 @@ class EaseeTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(planning("wait", charger="Easee"), minutes=1)
         self.assertEqual(h.station.status, "awaiting_start")
         await h.tick(planning("charge", charger="Easee"), minutes=2)
-        self.assertEqual(h.station.sent(), ["resume", "pause", "resume"])
+        self.assertEqual(h.station.actions(), ["resume", "pause", "resume"])
 
     async def test_a_disabled_charger_is_enabled_first(self):
         h = self.harness(FakeEasee(status="awaiting_start", enabled="off"))
         await h.tick(planning("charge", charger="Easee"))
-        self.assertEqual(h.station.sent(), ["switch.turn_on", "resume"])
+        self.assertEqual(h.station.actions(), ["switch.turn_on", "resume"])
 
     async def test_a_completed_charge_waits_until_unplugged(self):
         h = self.harness(FakeEasee(status="completed"))
@@ -555,16 +570,17 @@ class EaseeTests(unittest.IsolatedAsyncioTestCase):
         h = self.harness(FakeEasee(status="awaiting_start"), phases="mono_tri")
         # One phase planned (the sun is weak): locked to one phase before the start
         await h.tick(planning("charge", charger="Easee", phases=1))
-        self.assertEqual(h.station.sent(), ["1_phase", "resume"])
+        self.assertEqual(h.station.actions(), ["1_phase", "resume"])
         # Then three while it charges: paused, switched and resumed, so that the car takes the three phases (it keeps those of
         # the start of its session otherwise: 16 A on one phase with the station locked on three)
         await h.tick(planning("charge", charger="Easee", phases=3), minutes=1)
-        self.assertEqual(h.station.sent()[2:5], ["pause", "3_phase", "resume"])
+        self.assertEqual(h.station.actions()[2:5], ["pause", "3_phase", "resume"])
         self.assertEqual((h.station.phase_mode, h.station.session_mode, h.station.status), ("3_phase", "3_phase", "charging"))
-        # Nothing more while they stay the same
-        await h.tick(planning("charge", charger="Easee", phases=3), minutes=2)
+        # Nothing more while they stay the same (once at full power, reached step by step)
+        for minute in (2, 3, 4, 5):
+            await h.tick(planning("charge", charger="Easee", phases=3), minutes=minute)
         sent = len(h.station.sent())
-        await h.tick(planning("charge", charger="Easee", phases=3), minutes=3)
+        await h.tick(planning("charge", charger="Easee", phases=3), minutes=6)
         self.assertEqual(len(h.station.sent()), sent)
 
     async def test_a_three_phase_easee_is_not_switched(self):
@@ -939,10 +955,10 @@ class SunFloorTests(unittest.IsolatedAsyncioTestCase):
             for q in data["quarters"]:
                 q["carCanWait"] = waits
             await h.tick(data, minutes=0)
-            self.assertIn("16 A", h.commands())
-            # What the car takes at 16 A on three phases, bought beyond the sun
-            h.grid = 16 * 692.8 - 3000
+            self.assertIn("start", h.commands())
+            # What the car takes on three phases, bought beyond the 3000 W of sun (going up from the lowest)
             for minute in range(1, 5):
+                h.grid = h.station.current * 692.8 - 3000
                 await h.tick(data, minutes=minute)
             self.assertEqual("1 phase" in h.commands(), waits)
             if waits:
@@ -1059,15 +1075,19 @@ class GridLimitTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(planning("charge"))
         self.assertEqual(h.station.sent(), ["6 A"])
 
-    async def test_a_start_is_set_under_the_limit_before_it_starts(self):
-        # The house takes 5000 W: 7000 W left → 10 A (6928 W) before the start, nothing more once the grid shows the car
-        h = Harness(FakeWallbox(status="Preparing", current=16), grid=5000, grid_max_w=12000)
+    async def test_a_start_goes_up_only_within_the_limit(self):
+        # The house takes 7000 W, 5000 W left: started at the lowest (6 A, 4157 W), never raised with the car shown on the grid
+        h = Harness(FakeWallbox(status="Preparing", current=16), grid=7000, grid_max_w=12000)
         await h.tick(planning("charge"))
-        self.assertEqual(h.station.sent(), ["10 A", "start"])
-        h.grid = 5000 + 6928
+        self.assertEqual(h.station.sent(), ["6 A", "start"])
+        h.grid = 7000 + 6 * 692.8
         await h.protect(planning("charge"), minutes=0.1)
         await h.tick(planning("charge"), minutes=1)
-        self.assertEqual(h.station.sent(), ["10 A", "start"])
+        self.assertEqual(h.station.sent(), ["6 A", "start"])
+        # The house down to 3000 W: up by a step, still under the limit with its margin
+        h.grid = 3000 + 6 * 692.8
+        await h.tick(planning("charge"), minutes=2)
+        self.assertEqual(h.station.sent(), ["6 A", "start", "10 A"])
 
     async def test_a_solar_start_takes_the_surplus_current_first(self):
         # 5000 W exported for 3 minutes, nothing charging yet: 5000 W ÷ 692.8 W per ampere → 7 A, set before the start (not

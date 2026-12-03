@@ -42,6 +42,7 @@ from ..const import (
     SUN_PHASE_MARGIN_W,
     SUN_PHASE_UP_HOLD_MINUTES,
     PLUG_START_WINDOW_MINUTES,
+    RAMP_STEP_A,
     SUN_RESTART_MINUTES,
     SUN_START_MINUTES,
     SUN_STOP_MINUTES,
@@ -408,7 +409,7 @@ class ChargerControl:
                 state["pending_start"] = False
             elif driver.can_start():
                 # Its current first: a station starts at the current it had, the whole surplus (or more) bought for a minute
-                await self._set_current(data, quarter, driver, state, phases, low, high, now, test, send)
+                await self._set_current(data, quarter, driver, state, phases, low, high, now, test, send, starting=True)
                 reason = "Charger VE" if planned else "Surplus solaire imprévu"
                 if planned and quarter.get("carLabel"):
                     reason = f"Planning : {quarter['carLabel']} ({quarter.get('carCurrentA') or high} A, réseau)"
@@ -570,11 +571,16 @@ class ChargerControl:
         return available if production is None else min(available, max(0.0, production))
 
     async def _set_current(self, data: dict, quarter: dict, driver: ChargerDriver, state: dict, phases: int, low: int, high: int,
-                           now: datetime, test: bool, send) -> None:
-        """The current: on the solar surplus seen live for a charge on the sun, at the highest for a charge planned on the grid;
-        never above the connection."""
+                           now: datetime, test: bool, send, starting: bool = False) -> None:
+        """The current: on the solar surplus seen live for a charge on the sun, at the highest for a charge planned on the grid,
+        reached step by step from the lowest (RAMP_STEP_A a minute); never above the connection."""
         known = driver.current_a() if not test else state["current"]
         amperes, reason = high, "Pleine puissance (charge sur le réseau planifiée)"
+        if not state["sun"]:
+            if starting:
+                amperes, reason = low, f"Démarrage au courant minimal, puis montée jusqu'à {high} A"
+            elif known is not None and amperes > known + RAMP_STEP_A:
+                amperes, reason = int(known) + RAMP_STEP_A, f"Montée progressive vers {high} A"
         surplus_w = None
         if state["sun"]:
             available = self._surplus(driver, phases, high)

@@ -3,14 +3,14 @@
     "step": {
       "user": {
         "title": "APER HEMS",
-        "description": "Not sure which sensors to choose? Show your entities to APER first: it prepares your instructions.\n\nAlready an installation here? The one you add will be a test one: it reads and sends, without planning, control nor alerts.",
+        "description": "The simplest: give your API key only. APER then proposes the configuration, which you check and accept.\n\nAlready an installation here? The one you add will be a test one: it reads and sends, without planning, control nor alerts.",
         "menu_options": {
-          "show": "Show my entities to APER first",
-          "setup": "Set up now"
+          "show": "Start with my API key only (recommended)",
+          "setup": "Choose all the sensors myself now"
         }
       },
       "show": {
-        "title": "Install with the API key",
+        "title": "Install with the API key only",
         "description": "Nothing is measured or controlled yet. Then, on the integration: Configure › Show my entities to APER.",
         "data": {
           "api_key": "API key"

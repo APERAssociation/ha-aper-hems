@@ -7,6 +7,8 @@ SECONDARY = "secondary"
 TITLE = "APER HEMS"
 TITLE_SECONDARY = "APER HEMS (test)"
 # The screens a secondary installation does not have: it neither writes a planning nor drives anything
+# The page of the plugin in Home Assistant, opened by a touch on the link of a notification
+PAGE = "/config/integrations/integration/aper_hems"
 MAIN_ONLY_MENUS = ("planning", "control", "chargers_control")
 
 
