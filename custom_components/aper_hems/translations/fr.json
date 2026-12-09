@@ -447,6 +447,7 @@
       }
     },
     "error": {
+      "car_entity": "C'est une commande de la voiture, pas de la borne : le HEMS ne pilote jamais la voiture. Choisissez l'entité de la borne elle-même.",
       "current_range": "Le courant maximal doit être au moins égal au courant minimal.",
       "soc_range": "Le niveau maximal doit être plus haut que le niveau minimal",
       "planning_entity": "Un capteur, par exemple sensor.aper_hems_planning (lettres minuscules, chiffres et _).",

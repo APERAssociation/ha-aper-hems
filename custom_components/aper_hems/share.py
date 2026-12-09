@@ -120,6 +120,20 @@ def read(hass: HomeAssistant) -> list[dict]:
     return result
 
 
+def registry_home(hass: HomeAssistant, ids) -> dict[str, dict]:
+    """These entities as read() gives them, from the registries only: known at the start, before the integrations of the cars have
+    loaded their states."""
+    registry, devices = er.async_get(hass), dr.async_get(hass)
+    result = {}
+    for eid in ids:
+        known = registry.async_get(eid)
+        device = devices.async_get(known.device_id) if known and known.device_id else None
+        result[eid] = {"id": eid, "platform": known.platform if known else None,
+                       "device": (device.name_by_user or device.name) if device else None,
+                       "brand": " ".join(t for t in (device.manufacturer, device.model) if t) if device else None}
+    return result
+
+
 async def chosen(hass: HomeAssistant, entry: ConfigEntry, asked=()) -> dict[str, dict]:
     """What is sent while it is shared; chosen out of the event loop: a home may have thousands of entities."""
     value = current(hass, entry)

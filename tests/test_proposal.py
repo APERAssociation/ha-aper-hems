@@ -105,6 +105,16 @@ class ProposalTests(unittest.TestCase):
                        "chargers": [{"name": "Garage", "switch_entity": "switch.q4"}]}, DATA, OPTIONS, HOME)
         self.assertIn("commande de la voiture", seen["chargers"]["errors"][0])
 
+    def test_a_station_set_by_the_member_with_a_command_of_the_car_is_never_driven(self):
+        cars = [{"name": "Q4", "soc_entity": "sensor.q4_soc"}]
+        self.assertEqual(proposal.car_commands(CHARGER, cars, HOME), [])
+        self.assertEqual(proposal.car_commands({**CHARGER, "switch_entity": "switch.tesla_charge"}, cars, HOME), ["switch.tesla_charge"])
+        self.assertEqual(proposal.car_commands({**CHARGER, "current_entity": "number.tesla_amps"}, cars, HOME), ["number.tesla_amps"])
+        # The device of a car of the configuration, whatever its integration
+        self.assertEqual(proposal.car_commands({**CHARGER, "switch_entity": "switch.q4"}, cars, HOME), ["switch.q4"])
+        # A Tesla Wall Connector is a station
+        self.assertEqual(proposal.car_commands({**CHARGER, "switch_entity": "switch.twc"}, cars, HOME), [])
+
     def test_a_station_of_a_brand_of_cars_is_accepted(self):
         self.assertEqual(errors("chargers", {"name": "Tesla", "brand": "Tesla Wall Connector", "switch_entity": "switch.twc",
                                              "current_entity": "sensor.easee_limit"}), [])

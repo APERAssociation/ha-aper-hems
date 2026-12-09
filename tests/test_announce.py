@@ -19,7 +19,8 @@ if "aper_hems" not in sys.modules:
     package.__path__ = [str(PACKAGE)]
     sys.modules["aper_hems"] = package
 
-from aper_hems.announce import (PlugAlert, auto_message, charge_actions, charged_message, next_charge_message,  # noqa: E402
+from aper_hems.announce import (MissingCar, PlugAlert, auto_message, charge_actions, charged_message,  # noqa: E402
+                                missing_car_actions, missing_car_message, next_charge_message, parse_car_action,
                                 parse_departure, parse_price, read_state, refused_message, says_plugged)
 
 # The states of the car integrations (Tesla, Audi / VW, BMW, Renault, Ford, a plug sensor…): the same table in the tests of
@@ -214,6 +215,39 @@ class AnnounceTests(unittest.TestCase):
         title, message = refused_message("Audi A6 Marc", 84)
         self.assertEqual(title, "APER HEMS · Audi A6 Marc ne prend pas la charge")
         self.assertTrue(message.startswith("Audi A6 Marc ne prend pas la charge (84 %) : sa limite de charge"))
+
+
+    def test_asks_which_car_when_none_is_known_after_30_minutes(self):
+        missing = MissingCar()
+        plugged = datetime(2026, 12, 8, 22, 0, tzinfo=timezone.utc)
+        stations = {"Wallbox": plugged}
+        # Not before 30 minutes; never when the planning has a car on it, or a car says it is plugged in
+        self.assertEqual(missing.due(plugged + timedelta(minutes=29), stations, None, 0), [])
+        self.assertEqual(missing.due(plugged + timedelta(minutes=40), stations, "Wallbox", 0), [])
+        self.assertEqual(missing.due(plugged + timedelta(minutes=40), stations, None, 1), [])
+        # No car known: asked once per plugging
+        self.assertEqual(missing.due(plugged + timedelta(minutes=30), stations, None, 0), ["Wallbox"])
+        self.assertEqual(missing.due(plugged + timedelta(minutes=45), stations, None, 0), [])
+        # Unplugged, then plugged in again: asked again
+        self.assertEqual(missing.due(plugged + timedelta(hours=1), {"Wallbox": None}, None, 0), [])
+        again = plugged + timedelta(hours=2)
+        self.assertEqual(missing.due(again + timedelta(minutes=30), {"Wallbox": again}, None, 0), ["Wallbox"])
+        # Two stations, one car on the first: the second asked about
+        other = MissingCar()
+        both = {"Wallbox": plugged, "Easee": plugged}
+        self.assertEqual(other.due(plugged + timedelta(minutes=31), both, "Wallbox", 1), ["Easee"])
+        title, message = missing_car_message("Wallbox")
+        self.assertEqual(title, "APER HEMS · Renseigner véhicule pour charge")
+        self.assertIn("Wallbox", message)
+
+    def test_a_button_per_car_says_which_car_is_on_which_station(self):
+        cars = ["Audi Q4 Mélanie", "Audi A6 Marc"]
+        actions = missing_car_actions(1, cars)
+        self.assertEqual([a["title"] for a in actions], cars)
+        self.assertEqual(parse_car_action(actions[1]["action"], ["Wallbox", "Easee"], cars), ("Easee", "Audi A6 Marc"))
+        self.assertIsNone(parse_car_action("APER_HEMS_CAR_5_0", ["Wallbox"], cars))
+        self.assertIsNone(parse_car_action("APER_HEMS_MODE_auto", ["Wallbox"], cars))
+        self.assertIsNone(parse_car_action("APER_HEMS_CAR_x", ["Wallbox"], cars))
 
 
 if __name__ == "__main__":

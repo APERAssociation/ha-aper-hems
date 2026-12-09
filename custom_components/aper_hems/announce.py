@@ -296,3 +296,61 @@ class PlugAlert:
 
     def sent(self) -> None:
         self.told = True
+
+
+# A button of the alert of a station without car: this, then the number of the station and of the car in the options ("0_1")
+CAR_ACTION = "APER_HEMS_CAR_"
+
+
+class MissingCar:
+    """A station plugged in (unplugged → plugged) with no car known on it after MINUTES (the car's status never said "plugged": its
+    wifi off, its app asleep): the phones asked which car it is, once per plugging; nothing is charged for a car the site does not
+    know. Known: the planning gives this station a car, or as many cars say they are plugged in as stations are plugged."""
+
+    MINUTES = 30
+
+    def __init__(self) -> None:
+        self.told: dict[str, datetime] = {}
+
+    def due(self, now: datetime, plugged_at: dict[str, datetime | None], planned_charger: str | None, cars_saying_plugged: int) -> list[str]:
+        """The stations to ask about now. plugged_at: each station → when it was plugged in (None: unplugged or not seen
+        plugging in); planned_charger: the station of the car of the planning."""
+        in_use = [name for name, at in plugged_at.items() if at is not None]
+        for name in list(self.told):
+            if plugged_at.get(name) != self.told[name]:
+                del self.told[name]
+        if cars_saying_plugged >= len(in_use):
+            return []
+        due = []
+        for name in in_use:
+            at = plugged_at[name]
+            if name == planned_charger or name in self.told or now - at < timedelta(minutes=self.MINUTES):
+                continue
+            self.told[name] = at
+            due.append(name)
+        return due
+
+
+def missing_car_message(station: str) -> tuple[str, str]:
+    """(title, message) asking which car is plugged into a station."""
+    return ("APER HEMS · Renseigner véhicule pour charge",
+            f"Une voiture est branchée sur {station} depuis 30 minutes, mais aucune ne s'est annoncée (Wi-Fi ou application de la "
+            "voiture déconnectés ?). Rien n'est chargé tant que la voiture n'est pas connue : choisissez-la ci-dessous, ou dans le Cockpit.")
+
+
+def missing_car_actions(station_index: int, cars: list[str]) -> list[dict]:
+    """One button per car of the options (Android shows 3 at most)."""
+    return [{"action": f"{CAR_ACTION}{station_index}_{i}", "title": car} for i, car in enumerate(cars)]
+
+
+def parse_car_action(action: str, stations: list[str], cars: list[str]) -> tuple[str, str] | None:
+    """(station, car) of a button of the alert of a station without car; None when it is not one."""
+    if not action.startswith(CAR_ACTION):
+        return None
+    try:
+        station, car = (int(n) for n in action[len(CAR_ACTION):].split("_"))
+    except ValueError:
+        return None
+    if not (0 <= station < len(stations) and 0 <= car < len(cars)):
+        return None
+    return stations[station], cars[car]

@@ -145,6 +145,20 @@ def is_of_a_car(eid: str, home: dict, car_devices: set[str]) -> bool:
     return bool(said & CAR_WORDS) and not said & STATION_WORDS
 
 
+def car_devices_of(cars: list, home: dict) -> set[str]:
+    """The devices of the cars of the configuration (those of their level and state sensors)."""
+    return {(home.get(c.get(key)) or {}).get("device") for c in cars if isinstance(c, dict)
+            for key in ("soc_entity", "status_entity") if isinstance(c.get(key), str)} - {None}
+
+
+def car_commands(charger: dict, cars: list, home: dict) -> list[str]:
+    """The entities a station would be commanded through that command a car: never driven (the HEMS commands the station only,
+    never the car; the insurance of the association covers it so)."""
+    devices = car_devices_of(cars, home)
+    return [charger[key] for key in ("switch_entity", "current_entity")
+            if isinstance(charger.get(key), str) and is_of_a_car(charger[key], home, devices)]
+
+
 def _check(key: str, field, value, home: dict):
     kind, label = field[0], field[1]
     if kind == "entities":

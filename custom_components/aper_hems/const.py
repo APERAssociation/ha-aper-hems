@@ -211,6 +211,8 @@ CHARGE_SETTINGS_API_URL = f"{API_BASE_URL}/api/energydata/chargesettings"
 # What each mode would give the car plugged in by its next departure, and the departure chosen from the alert ("Auto")
 CHARGE_OPTIONS_API_URL = f"{API_BASE_URL}/api/energydata/charge-options"
 DEPARTURE_API_URL = f"{API_BASE_URL}/api/energydata/departure"
+# The car the member says is plugged into a station, from the alert of a station without car (its status never said so)
+PLUGGED_CAR_API_URL = f"{API_BASE_URL}/api/energydata/plugged-car"
 # The configuration the APER proposes, waiting for the member to accept it or not, and their answer (/{id})
 PROPOSAL_API_URL = f"{API_BASE_URL}/api/energydata/proposal"
 # Asked again this often (the live connection says at once that there is one)

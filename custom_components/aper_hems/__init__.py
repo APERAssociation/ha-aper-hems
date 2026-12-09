@@ -30,7 +30,8 @@ from homeassistant.util import dt as dt_util
 from . import consumers as consumer_math
 from . import entities as entity_share
 from . import instance, proposal, propose, share
-from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, PlugAlert, auto_message, charge_actions, charged_message, day_words,
+from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, MissingCar, PlugAlert, missing_car_actions, missing_car_message,
+                       parse_car_action, auto_message, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
 from . import drivers
 from .drivers.check import run_check
@@ -70,6 +71,7 @@ from .const import (
     CHARGE_SETTINGS_API_URL,
     CHARGE_OPTIONS_API_URL,
     DEPARTURE_API_URL,
+    PLUGGED_CAR_API_URL,
     PROPOSAL_CHECK_MINUTES,
     COCKPIT_CARS_URL,
     CONF_BATTERIES,
@@ -1279,9 +1281,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                 message += f"\n\nStatut de la borne : {status}"
             persistent_notification.async_create(hass, message, f"APER HEMS · {name}", f"{DOMAIN}_charger_{at:%Y%m%d%H%M%S%f}")
 
+    # A station set with a command of the car itself (the switch or the current of its integration): never driven, the HEMS commands
+    # the station only, never the car (the insurance of the association covers it so); the member is told
+    car_driven = {}
+    if not secondary:
+        stations, cars = entry.options.get(CONF_CHARGERS, []), entry.options.get(CONF_CARS, [])
+        car_home = share.registry_home(hass, {e for c in [*stations, *cars] for e in (
+            c.get(CONF_CHARGER_SWITCH_ENTITY), c.get(CONF_CHARGER_CURRENT_ENTITY), c.get(CONF_CAR_SOC_ENTITY), c.get(CONF_CAR_STATUS_ENTITY)) if e})
+        car_driven = {c.get(CONF_NAME): found for c in stations if (found := proposal.car_commands(c, cars, car_home))}
+        for name, found in car_driven.items():
+            reason = (f"{', '.join(found)} commande la voiture, pas la borne : la borne n'est pas pilotée. Dans les options du plugin, "
+                      "« Bornes de recharge », choisissez l'interrupteur et la consigne d'ampérage de la borne elle-même.")
+            _LOGGER.error("Borne %s : %s", name, reason)
+            _hems_log("ev", "Pas pilotée", reason, name)
+            persistent_notification.async_create(hass, reason, f"APER HEMS · {name}", f"{DOMAIN}_car_command_{name}")
+
     grid_max_kw = entry.options.get(CONF_GRID_MAX_KW)
     charger_control = ChargerControl(
-        hass, entry.options.get(CONF_CHARGERS, []), _live_values, lambda: _read_power_w(production_entity),
+        hass, [c for c in entry.options.get(CONF_CHARGERS, []) if c.get(CONF_NAME) not in car_driven], _live_values, lambda: _read_power_w(production_entity),
         _charger_log, _LOGGER.warning, grid_max_w=float(grid_max_kw) * 1000 if grid_max_kw else None)
     protect = {"last": 0.0, "busy": False}
 
@@ -1316,6 +1333,53 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         if plugged:
             _plugged_in(now)
         await _tell_ends(now)
+        await _ask_missing_car(now)
+
+    missing_car = MissingCar()
+
+    async def _ask_missing_car(now) -> None:
+        """A station plugged in for 30 minutes with no car known on it (the car's status never said so: its wifi off): the phones
+        asked which car it is, a button per car; nothing is charged for a car the site does not know."""
+        received = planning["received"]
+        if testing["on"] or secondary or received is None or now - received > timedelta(minutes=20):
+            return
+        cars = [c.get(CONF_NAME) for c in entry.options.get(CONF_CARS, []) if c.get(CONF_NAME)]
+        if not cars:
+            return
+        plugged_at = {name: plug.get("plugged_at") if plug.get("unplugged") is False else None
+                      for name, plug in charger_control.plugs.items()}
+        data = planning["data"] or {}
+        planned = data.get("chargerName") if data.get("carName") else None
+        saying = sum(1 for name in car_status if _car_says_plugged(name))
+        stations = [c.get(CONF_NAME) for c in entry.options.get(CONF_CHARGERS, [])]
+        for station in missing_car.due(now, plugged_at, planned, saying):
+            _alert_log("Alerte : aucune voiture", f"{station} branchée depuis 30 minutes sans voiture connue : choix de la voiture demandé")
+            title, message = missing_car_message(station)
+            index = stations.index(station) if station in stations else -1
+            await _push(title, message, missing_car_actions(index, cars) if index >= 0 else None, tag=f"{DOMAIN}_missing_car")
+
+    async def _set_plugged_car(station: str, car: str) -> None:
+        """The car chosen from the alert of a station without car, given to the site (as « Voiture : » in the Cockpit, until it
+        is unplugged), then the planning asked again and the alert of its next charge sent."""
+        try:
+            async with session.put(PLUGGED_CAR_API_URL, json={"charger": station, "car": car}, headers=headers,
+                                   timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                if resp.status != 200:
+                    await _push("APER HEMS", f"La voiture n'a pas été enregistrée (HTTP {resp.status}).")
+                    return
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as err:
+            await _push("APER HEMS", f"La voiture n'a pas été enregistrée ({type(err).__name__}).")
+            return
+        _alert_log("Alerte : voiture renseignée", f"{car} sur {station}, choisie depuis la notification", car=car)
+        now = dt_util.utcnow()
+        announce["since"] = now - timedelta(seconds=PLUG_PLANNING_SECONDS)
+        announce["chosen"] = car
+        announce["note"] = f"Voiture renseignée : {car}."
+        announce["note_shown"] = announce["note"]
+        planning["quarter"] = None
+        await _planning_tick()
 
     async def _tell_ends(now) -> None:
         """A charge that is over, the car still plugged in: the phones told, once until it is unplugged (not for a pause)."""
@@ -1435,13 +1499,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                 announce["since"] = None
             return
         car = (planning["data"] or {}).get("carName")
-        if not late and car is not None and not _car_says_plugged(car):
+        if not late and car is not None and car != announce.get("chosen") and not _car_says_plugged(car):
             if announce.get("waiting") != car:
                 announce["waiting"] = car
                 _alert_log("Alerte : en attente", f"le planning a {car}, qui ne se dit pas branchée (5 minutes au plus)")
             return
         announce["waiting"] = None
         announce["since"] = None
+        announce["chosen"] = None
         said = next_charge_message(planning["data"], now, dt_util.as_local)
         if said is None:
             _alert_log("Alerte : pas envoyée", "le planning n'a aucun quart d'heure")
@@ -1510,17 +1575,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         planning["quarter"] = None
         await _planning_tick()
 
-    async def _push(title: str, message: str, actions: list[dict] | None = None) -> None:
+    async def _push(title: str, message: str, actions: list[dict] | None = None, tag: str = f"{DOMAIN}_next_charge") -> None:
         """In Home Assistant, and on every phone of its app (the notify services mobile_app_…), with the buttons that change
         the settings of the charge (actions) on the phones."""
         if secondary:
             return
-        persistent_notification.async_create(hass, message, title, f"{DOMAIN}_next_charge")
+        persistent_notification.async_create(hass, message, title, tag)
         # A touch opens the Cockpit on the card of the cars (url: iPhone, clickAction: Android): the alert is not lost, every choice
         # is there; the buttons stay for a long press
         payload = {"title": title, "message": message, "data": {"url": COCKPIT_CARS_URL, "clickAction": COCKPIT_CARS_URL}}
         if actions:
-            payload["data"].update(actions=actions, tag=f"{DOMAIN}_next_charge")
+            payload["data"].update(actions=actions, tag=tag)
         for service in hass.services.async_services().get("notify", {}):
             if not service.startswith("mobile_app_"):
                 continue
@@ -1556,6 +1621,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         # A button of the alert of a car plugged in; the field of the price (REPLY: the only name Android allows for a field,
         # other apps may use it: only within 30 minutes after our alert)
         action = event.data.get("action") or ""
+        chosen_car = parse_car_action(action, [c.get(CONF_NAME) for c in entry.options.get(CONF_CHARGERS, [])],
+                                      [c.get(CONF_NAME) for c in entry.options.get(CONF_CARS, []) if c.get(CONF_NAME)])
+        if chosen_car is not None:
+            hass.async_create_task(_set_plugged_car(*chosen_car))
+            return
         data = planning["data"] or {}
         mode = data.get("carMode") if data.get("carMode") in MODES else "solar_first"
         price = data.get("carMaxPriceCt")
@@ -1606,6 +1676,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                                                  f"{DOMAIN}_test_charger")
             return
         name = charger.get(CONF_NAME)
+        if name in car_driven:
+            persistent_notification.async_create(hass, f"{name} : {', '.join(car_driven[name])} commande la voiture, pas la borne. "
+                                                 "Le test ne la pilote pas.", title, f"{DOMAIN}_test_charger")
+            return
         driver = drivers.driver_for(hass, charger, charger.get(CONF_CHARGER_BRAND))
         if driver is None:
             persistent_notification.async_create(hass, f"{name} : pas de pilote pour la marque "

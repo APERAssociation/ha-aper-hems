@@ -447,6 +447,7 @@
       }
     },
     "error": {
+      "car_entity": "This commands the car, not the charging station: the HEMS never drives the car. Choose the entity of the station itself.",
       "current_range": "The maximum current must be at least the minimum current.",
       "soc_range": "The highest level must be above the lowest",
       "planning_entity": "A sensor, for example sensor.aper_hems_planning (lower case letters, digits and _).",

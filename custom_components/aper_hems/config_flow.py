@@ -611,11 +611,17 @@ class AperHemsOptionsFlow(OptionsFlow):
         return await self._edit_step("edit_charger", CONF_CHARGERS, self._charger_schema, self._charger_from_input,
                                      user_input, adding=False, validate=self._charger_errors)
 
-    @staticmethod
-    def _charger_errors(user_input: dict) -> dict:
+    def _charger_errors(self, user_input: dict) -> dict:
+        errors = {}
         if user_input[CONF_CHARGER_MIN_CURRENT] > user_input[CONF_CHARGER_MAX_CURRENT]:
-            return {CONF_CHARGER_MAX_CURRENT: "current_range"}
-        return {}
+            errors[CONF_CHARGER_MAX_CURRENT] = "current_range"
+        # A switch or a current of the car itself (its integration, its device): refused, the HEMS commands the station only
+        cars = self.config_entry.options.get(CONF_CARS, [])
+        home = propose.home(self.hass)
+        for key in proposal.car_commands(user_input, cars, home):
+            field = CONF_CHARGER_SWITCH_ENTITY if user_input.get(CONF_CHARGER_SWITCH_ENTITY) == key else CONF_CHARGER_CURRENT_ENTITY
+            errors[field] = "car_entity"
+        return errors
 
     @staticmethod
     def _charger_from_input(user_input: dict) -> dict:
