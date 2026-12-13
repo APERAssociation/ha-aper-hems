@@ -557,6 +557,32 @@ class EaseeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("pause", h.station.sent())
         self.assertEqual(h.station.status, "awaiting_start")
 
+    async def test_a_full_car_that_takes_a_little_again_is_never_started_again(self):
+        # The car full (ready_to_charge for 5 minutes): nothing until it is unplugged; it takes a little energy again by itself
+        # (a new cycle) and stops again: the HEMS never sends it a start again, though the planning still wants one, and does
+        # not say it again in the log
+        h = self.harness(FakeEasee(status="awaiting_start", car_takes=False))
+        await h.tick(planning("charge", charger="Easee"))
+        await h.tick(planning("charge", charger="Easee"), minutes=1)
+        await h.tick(planning("charge", charger="Easee"), minutes=6)
+        self.assertEqual(h.commands().count("attente débranchement"), 1)
+        sent = len(h.station.sent())
+        h.station.status = "charging"
+        await h.tick(planning("charge", charger="Easee"), minutes=7)
+        self.assertIn("nouveau cycle", h.commands())
+        h.station.status = "ready_to_charge"
+        for minute in range(8, 20):
+            await h.tick(planning("charge", charger="Easee"), minutes=minute)
+        self.assertNotIn("resume", h.station.sent()[sent:])
+        self.assertEqual(h.commands().count("attente débranchement"), 1)
+        # Unplugged and plugged in again: started again
+        h.station.status = "disconnected"
+        await h.tick(planning("charge", charger="Easee"), minutes=20)
+        h.station.status = "awaiting_start"
+        h.station.car_takes = True
+        await h.tick(planning("charge", charger="Easee"), minutes=21)
+        self.assertIn("resume", h.station.sent()[sent:])
+
     async def test_a_car_that_stays_ready_to_charge_blocks_until_unplugged(self):
         h = self.harness(FakeEasee(status="awaiting_start", car_takes=False))
         await h.tick(planning("charge", charger="Easee"))

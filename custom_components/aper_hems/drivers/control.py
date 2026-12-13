@@ -116,7 +116,8 @@ class ChargerControl:
                                                 "done_since": None, "manual": None, "phases": None, "sun": False, "sun_since": None,
                                                 "sun_low_since": None, "sun_phases": None, "sun_phases_since": None,
                                                 "sun_floor": False,
-                                                "started_at": None, "start_tries": 0, "ran": False, "restarts": 0})
+                                                "started_at": None, "start_tries": 0, "ran": False, "restarts": 0,
+                                                "full": False})
         kind = charger.get(CONF_CHARGER_PHASES)
         # Its phases: three for a three-phase station (6 A = 4.2 kW), one for a single-phase one, as planned for a switchable one
         phases = 3 if kind == PHASES_TRI else 1 if kind == PHASES_MONO else int(quarter.get("carPhases") or 3)
@@ -251,7 +252,7 @@ class ChargerControl:
                     if unplugged and state["blocked"]:
                         self.log(name, "nouveau cycle", "Voiture débranchée", False, status=driver.status())
                     state.update(want=None, pending_start=False, blocked=False, manual=None, started_at=None, start_tries=0,
-                                 ran=False, restarts=0)
+                                 ran=False, restarts=0, full=False)
                 if not unplugged:
                     plug["plugged_at"] = now
                     plug["woken"] = False
@@ -301,6 +302,8 @@ class ChargerControl:
             self.log(name, "attente débranchement", reason, test, status=status)
 
         # The car unplugged: a new cycle, from what the planning says now (a charge planned waits for the car)
+        if driver.is_unplugged():
+            state["full"] = False
         if driver.is_unplugged() and state["blocked"]:
             state.update(blocked=False, want=None, pending_start=False)
             self.log(name, "nouveau cycle", "Voiture débranchée", test, status=status)
@@ -322,8 +325,13 @@ class ChargerControl:
             state["done_since"] = None
         if (state["done_since"] is not None and now - state["done_since"] >= timedelta(minutes=DONE_AFTER_MINUTES)
                 and not state["blocked"]):
-            block(f"Statut {status} depuis {DONE_AFTER_MINUTES} min : la voiture ne demande plus d'énergie, "
-                  "rien jusqu'au débranchement")
+            # Said once: a car that takes a little energy again by itself and stops again is not told about every time
+            if state["full"]:
+                state.update(blocked=True, pending_start=False, current=None)
+            else:
+                state["full"] = True
+                block(f"Statut {status} depuis {DONE_AFTER_MINUTES} min : la voiture ne demande plus d'énergie, "
+                      "rien jusqu'au débranchement")
         if state["blocked"]:
             state["want"] = want
             return
@@ -404,6 +412,10 @@ class ChargerControl:
                 block(f"La borne n'a pas démarré après {START_TRIES} essais (statut {status}), rien jusqu'au débranchement")
                 return
             state["pending_start"] = retry = True
+        # The car said it wants no more energy since it was plugged in (full, or its own limit): never started again by the
+        # HEMS until it is unplugged; what it takes again by itself is left to it (and stopped if the settings do not want it)
+        if state["pending_start"] and state["full"] and not driver.is_running():
+            state["pending_start"] = False
         if state["pending_start"]:
             if driver.is_running():
                 state["pending_start"] = False
