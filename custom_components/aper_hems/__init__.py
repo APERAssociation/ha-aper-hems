@@ -29,7 +29,7 @@ from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
 from . import entities as entity_share
-from . import instance, proposal, propose, share
+from . import instance, news, proposal, propose, share
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, MissingCar, PlugAlert, missing_car_actions, missing_car_message,
                        parse_car_action, auto_message, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
@@ -73,6 +73,9 @@ from .const import (
     DEPARTURE_API_URL,
     PLUGGED_CAR_API_URL,
     PROPOSAL_CHECK_MINUTES,
+    NEWS_API_URL,
+    NEWS_CHECK_MINUTES,
+    COCKPIT_NEWS_URL,
     COCKPIT_CARS_URL,
     CONF_BATTERIES,
     CONF_BATTERY_CAPACITY,
@@ -860,6 +863,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                                 showing["sent"] = None
                         elif message.get("type") == "proposal":
                             hass.async_create_task(_proposal_check())
+                        elif message.get("type") == "news":
+                            hass.async_create_task(_news_check())
                         elif message.get("type") == "planning":
                             # A setting of the charge changed in the Cockpit: the planning asked again at once, not at the next
                             # quarter of an hour (a charge "Tout de suite" turned back to "Auto" ran on up to 15 minutes)
@@ -914,6 +919,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     # A configuration proposed by the APER: only announced (propose.py), the member accepts it or not in the options
     async def _proposal_check(_now=None):
         await propose.check(hass, entry)
+
+    # The notifications of the APER (news.py): in Home Assistant and on every phone of its app; a touch opens "Nouveautés"
+    news_state = {"busy": False}
+
+    async def _news_check(_now=None):
+        if secondary or news_state["busy"]:
+            return
+        news_state["busy"] = True
+        try:
+            store = share.own_store(hass, entry, "news")
+            known = (await store.async_load() or {}).get("last")
+            async with session.get(news.news_url(known, NEWS_API_URL), headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                if resp.status != 200:
+                    return
+                answer = await resp.json()
+            shown, last = news.to_show(known if isinstance(known, int) else None, answer)
+            for item in shown:
+                tag = f"{DOMAIN}_news_{item['id']}"
+                persistent_notification.async_create(hass, f"{item['message']}\n\n[Voir les nouveautés]({COCKPIT_NEWS_URL})", item["title"], tag)
+                payload = {"title": item["title"], "message": item["message"],
+                           "data": {"url": COCKPIT_NEWS_URL, "clickAction": COCKPIT_NEWS_URL, "tag": tag}}
+                for service in hass.services.async_services().get("notify", {}):
+                    if service.startswith("mobile_app_"):
+                        try:
+                            await hass.services.async_call("notify", service, payload, blocking=False)
+                        except Exception as err:  # noqa: BLE001 - one phone not reached must not stop the others
+                            _LOGGER.warning("Notification of the APER not sent to %s: %s", service, err)
+            if last != known:
+                await store.async_save({"last": last})
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as err:
+            _LOGGER.debug("Notifications of the APER not read: %s", err)
+        finally:
+            news_state["busy"] = False
 
     async def _showing_tick(_now=None):
         ws = live["ws"]
@@ -1771,6 +1811,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     entry.async_on_unload(async_track_time_interval(hass, _live_tick, timedelta(seconds=1)))
     entry.async_on_unload(async_track_time_interval(hass, _showing_tick, timedelta(seconds=1)))
     entry.async_on_unload(async_track_time_interval(hass, _proposal_check, timedelta(minutes=PROPOSAL_CHECK_MINUTES)))
+    entry.async_on_unload(async_track_time_interval(hass, _news_check, timedelta(minutes=NEWS_CHECK_MINUTES)))
     entry.async_create_background_task(hass, _live_connection(), f"{DOMAIN}_live")
     entry.async_on_unload(async_track_time_interval(hass, _send_data, interval_td))
     entry.async_on_unload(async_track_time_interval(hass, _backfill, timedelta(hours=BACKFILL_INTERVAL_HOURS)))
@@ -1803,6 +1844,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     async def _delayed_start():
         await _planning_tick()
         await _proposal_check()
+        await _news_check()
         await asyncio.sleep(60)
         await _send_data()
         await _backfill()

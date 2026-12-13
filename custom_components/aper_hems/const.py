@@ -217,6 +217,10 @@ PLUGGED_CAR_API_URL = f"{API_BASE_URL}/api/energydata/plugged-car"
 PROPOSAL_API_URL = f"{API_BASE_URL}/api/energydata/proposal"
 # Asked again this often (the live connection says at once that there is one)
 PROPOSAL_CHECK_MINUTES = 15
+# The notifications of the APER (news.py): read when the site says so, at start and every hour
+NEWS_API_URL = f"{API_BASE_URL}/api/energydata/announcements"
+NEWS_CHECK_MINUTES = 60
+COCKPIT_NEWS_URL = f"{API_BASE_URL}/cockpit/#news"
 # A touch on an alert of the charge: the page of the charge, made for a phone (all the choices on one screen)
 COCKPIT_CARS_URL = f"{API_BASE_URL}/cockpit/recharge.html"
 # The log of the HEMS: what the plugin commanded (stations, battery), why, and the figures of that moment, sent every minute
