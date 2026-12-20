@@ -1257,10 +1257,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                 start = dt_util.parse_datetime(quarter["start"])
                 if start is not None and start <= now < start + timedelta(minutes=15):
                     source, reason = quarter["source"], quarter.get("sourceLabel")
-        # The batteries full (live level at their highest): no charge from the grid, whatever the planning says (it is read
-        # again within 5 minutes, from this level)
-        if source == "charge_grid" and _batteries_full():
-            source, reason = "solar", "Batterie pleine"
+        # The batteries full (live level at their highest): no charge from the grid, whatever the planning says, until the end
+        # of this quarter of an hour (once full, its level drops a little and it would charge again: a change every minute).
+        # It keeps its energy ("Consommer sur le grid"): the planning charged it because the grid is cheap now, not to give it
+        quarter_end = (now.replace(second=0, microsecond=0) - timedelta(minutes=now.minute % 15) + timedelta(minutes=15))
+        if source == "charge_grid" and (control_state.get("full_until") == quarter_end or _batteries_full()):
+            control_state["full_until"] = quarter_end
+            source, reason = "grid_only", "Batterie pleine : elle garde son énergie jusqu'au prochain quart d'heure"
         # A car charging on the sun above the house's base load: the battery gives it the difference only when it is well ahead
         # of the planning, otherwise it keeps its energy (the grid gives what the sun does not)
         if source in ("solar", "discharge", "grid_only") and chargers_control[CONF_CHARGERS_CONTROL] and not testing["on"]:
