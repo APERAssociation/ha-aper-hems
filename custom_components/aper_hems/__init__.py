@@ -20,6 +20,7 @@ from homeassistant.components.recorder.history import state_changes_during_perio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.start import async_at_started
 from homeassistant.loader import async_get_integration
@@ -29,7 +30,7 @@ from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
 from . import entities as entity_share
-from . import instance, news, proposal, propose, share
+from . import installed, instance, news, proposal, propose, share
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, MissingCar, PlugAlert, missing_car_actions, missing_car_message,
                        parse_car_action, auto_message, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
@@ -1055,7 +1056,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             "wearCt": battery.get("wear_ct", BATTERY_DEFAULTS["wear_ct"]),
             "endSoc": battery.get("end_soc", BATTERY_DEFAULTS["end_soc"]),
         } for battery in entry.options.get(CONF_BATTERIES, [])]
-        return {"cars": cars, "chargers": chargers, "batteries": batteries, "gridMaxKw": entry.options.get(CONF_GRID_MAX_KW)}
+        return {"cars": cars, "chargers": chargers, "batteries": batteries, "gridMaxKw": entry.options.get(CONF_GRID_MAX_KW), **_installed()}
+
+    def _installed() -> dict:
+        """What is already installed, among the devices of "Mes appareils" (installed.py: nothing else leaves the home)."""
+        try:
+            entries = [(e.domain, str(e.state.value)) for domain in installed.INTEGRATIONS for e in hass.config_entries.async_entries(domain)
+                       if e.disabled_by is None and e.source != "ignore"]
+            texts = [t for d in dr.async_get(hass).devices.values() for t in (d.manufacturer, d.model, d.name)]
+            return {"integrations": installed.integrations(entries), "makers": installed.makers(texts)}
+        except Exception:  # noqa: BLE001 - never stops the cars and the stations from being sent
+            _LOGGER.debug("Installed integrations not read", exc_info=True)
+            return {}
 
     devices = {"dirty": True, "busy": False, "last_sent": 0.0}
 
@@ -1074,10 +1086,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         if devices["busy"]:
             return
         now = hass.loop.time()
-        configured = (entry.options.get(CONF_CARS) or entry.options.get(CONF_CHARGERS) or entry.options.get(CONF_BATTERIES)
-                      or entry.options.get(CONF_GRID_MAX_KW))
-        # Sent once after a start or a change of the options, even empty (the site then forgets the removed ones)
-        if not devices["dirty"] and (not configured or now - devices["last_sent"] < DEVICES_HEARTBEAT_SECONDS):
+        # Even without any car or station: the site forgets the removed ones, and sees what a new member installs
+        if not devices["dirty"] and now - devices["last_sent"] < DEVICES_HEARTBEAT_SECONDS:
             return
         devices["busy"] = True
         devices["dirty"] = False
