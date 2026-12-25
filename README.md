@@ -50,6 +50,8 @@ Vers `aper-association.ch`, avec votre clé API :
 
 - les valeurs des capteurs que vous avez choisis et la météo de votre domicile, par quart d'heure ; en direct pendant que votre Cockpit
   est ouvert ; l'état des bornes, voitures et batteries que vous avez configurées ; ce que le plugin a commandé, et pourquoi ;
+- les noms des intégrations et des marques d'énergie installées (une liste fixe, et celles des entités choisies dans les réglages), et si elles
+  fonctionnent, pour « Mes appareils » du Cockpit ;
 - **seulement si vous le demandez** (« Montrer mes entités à l'APER »), pendant la durée que vous choisissez, 24 heures au plus : vos entités
   d'énergie et leurs valeurs, le nom des autres entités utiles à la configuration (la valeur de l'une d'elles seulement si l'APER la demande)
   et, si vous cochez la case, vos réglages sans la clé API. La liste est montrée avant l'envoi. Personnes, position, téléphones, caméras,

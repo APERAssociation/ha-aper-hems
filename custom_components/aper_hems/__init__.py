@@ -20,7 +20,7 @@ from homeassistant.components.recorder.history import state_changes_during_perio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.start import async_at_started
 from homeassistant.loader import async_get_integration
@@ -1061,10 +1061,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     def _installed() -> dict:
         """What is already installed, among the devices of "Mes appareils" (installed.py: nothing else leaves the home)."""
         try:
-            entries = [(e.domain, str(e.state.value)) for domain in installed.INTEGRATIONS for e in hass.config_entries.async_entries(domain)
-                       if e.disabled_by is None and e.source != "ignore"]
-            texts = [t for d in dr.async_get(hass).devices.values() for t in (d.manufacturer, d.model, d.name)]
-            return {"integrations": installed.integrations(entries), "makers": installed.makers(texts)}
+            entities, home = er.async_get(hass), dr.async_get(hass)
+            chosen = [e for i in installed.entity_ids([dict(entry.data), dict(entry.options)]) if (e := entities.async_get(i))]
+            used = {e.platform for e in chosen} - {DOMAIN}
+            brands = [d.manufacturer for e in chosen if e.device_id and (d := home.async_get(e.device_id))]
+            entries = [(e.domain, str(e.state.value)) for domain in {*installed.INTEGRATIONS, *used}
+                       for e in hass.config_entries.async_entries(domain) if e.disabled_by is None and e.source != "ignore"]
+            texts = [t for d in home.devices.values() for t in (d.manufacturer, d.model, d.name)]
+            return {"integrations": installed.integrations(entries, used), "makers": installed.makers(texts, brands)}
         except Exception:  # noqa: BLE001 - never stops the cars and the stations from being sent
             _LOGGER.debug("Installed integrations not read", exc_info=True)
             return {}
