@@ -214,6 +214,12 @@ DEPARTURE_API_URL = f"{API_BASE_URL}/api/energydata/departure"
 # The car the member says is plugged into a station, from the alert of a station without car (its status never said so)
 PLUGGED_CAR_API_URL = f"{API_BASE_URL}/api/energydata/plugged-car"
 # The configuration the APER proposes, waiting for the member to accept it or not, and their answer (/{id})
+# The panels drawn in the Cockpit ("Mes panneaux"), and how often Open-Meteo is asked the sun they will receive (sunforecast.py)
+PANELS_API_URL = f"{API_BASE_URL}/api/energydata/panels"
+PANELS_FORECAST_MINUTES = 30
+PANELS_CHECK_MINUTES = 5
+PANELS_READ_MINUTES = 360
+SOLAR_FORECAST_SENSOR = "sensor.aper_hems_prevision_solaire"
 PROPOSAL_API_URL = f"{API_BASE_URL}/api/energydata/proposal"
 # Asked again this often (the live connection says at once that there is one)
 PROPOSAL_CHECK_MINUTES = 15

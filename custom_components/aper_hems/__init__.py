@@ -30,7 +30,7 @@ from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
 from . import entities as entity_share
-from . import installed, instance, news, proposal, propose, share
+from . import installed, instance, news, proposal, propose, share, sunforecast
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, MissingCar, PlugAlert, missing_car_actions, missing_car_message,
                        parse_car_action, auto_message, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
@@ -73,6 +73,11 @@ from .const import (
     CHARGE_OPTIONS_API_URL,
     DEPARTURE_API_URL,
     PLUGGED_CAR_API_URL,
+    PANELS_API_URL,
+    PANELS_CHECK_MINUTES,
+    PANELS_FORECAST_MINUTES,
+    PANELS_READ_MINUTES,
+    SOLAR_FORECAST_SENSOR,
     PROPOSAL_CHECK_MINUTES,
     NEWS_API_URL,
     NEWS_CHECK_MINUTES,
@@ -488,6 +493,95 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             return []
         return _weather_15min(data, start, end)
 
+    # The forecast of the panels drawn in the Cockpit (sunforecast.py), for the homes without the sensors of a forecast integration
+    panels = {"faces": [], "inverter": None, "watts": {}, "source": None, "loaded": False, "busy": False,
+              "read_at": float("-inf"), "asked_at": float("-inf")}
+
+    def _sensors_forecast() -> dict[datetime, float]:
+        """The forecast of the sensors chosen in the options, as always."""
+        entities = [
+            field.get(key) for field in entry.options.get(CONF_SOLAR_FIELDS, [])
+            for key in (CONF_FORECAST_TODAY_ENTITY, CONF_FORECAST_TOMORROW_ENTITY) if field.get(key)
+        ] or list(entry.options.get(CONF_SOLAR_FORECAST, []))  # the first version's list, until fields are configured
+        return _forecast_watts(hass, entities)
+
+    def _solar_forecast() -> dict[datetime, float]:
+        """The sensors chosen by the member first; the panels drawn when there is none, or when they give nothing."""
+        chosen = _sensors_forecast()
+        panels["source"] = "sensors" if chosen else "aper" if panels["watts"] else None
+        return chosen or panels["watts"]
+
+    def _forecast_report() -> dict | None:
+        """The energy expected today and tomorrow by each forecast, to be compared in the Cockpit."""
+        chosen = _sensors_forecast()
+        if not chosen and not panels["watts"]:
+            return None
+        today = dt_util.start_of_local_day()
+        days = [today, dt_util.start_of_local_day(today + timedelta(hours=36)), dt_util.start_of_local_day(today + timedelta(hours=60))]
+        of = lambda watts: [sunforecast.day_kwh(watts, a, b) for a, b in zip(days, days[1:])] if watts else None  # noqa: E731
+        return {"source": "sensors" if chosen else "aper", "sensors": of(chosen), "aper": of(panels["watts"])}
+
+    async def _panels_tick(_now=None):
+        """Reads the panels drawn (at the start, when the site says they changed, now and then), then the sun they will receive."""
+        if panels["busy"]:
+            return
+        panels["busy"] = True
+        try:
+            store, clock = share.own_store(hass, entry, "panels"), hass.loop.time()
+            if not panels["loaded"]:
+                # Kept in Home Assistant: the forecast goes on without the site
+                panels["faces"], panels["inverter"] = sunforecast.faces_of(await store.async_load())
+                panels["loaded"] = True
+            if clock - panels["read_at"] >= PANELS_READ_MINUTES * 60:
+                async with session.get(PANELS_API_URL, headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                    if resp.status == 200:
+                        faces, inverter = sunforecast.faces_of(await resp.json())
+                        panels["read_at"] = clock
+                        if (faces, inverter) != (panels["faces"], panels["inverter"]):
+                            panels.update(faces=faces, inverter=inverter, watts={}, asked_at=float("-inf"))
+                            await store.async_save({"faces": faces, "inverterKw": inverter})
+                            devices["dirty"] = True
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as err:
+            _LOGGER.debug("Panels not read: %s", type(err).__name__)
+        try:
+            # Too old to be trusted (Open-Meteo not reached for a day): no forecast rather than a wrong one
+            if panels["watts"] and hass.loop.time() - panels["asked_at"] > 86400:
+                panels["watts"] = {}
+            latitude, longitude = hass.config.latitude, hass.config.longitude
+            if (panels["faces"] and latitude is not None and longitude is not None
+                    and hass.loop.time() - panels["asked_at"] >= PANELS_FORECAST_MINUTES * 60):
+                answers = []
+                for face in panels["faces"]:
+                    async with session.get(WEATHER_API_URL, params=sunforecast.question(latitude, longitude, face),
+                                           timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                        if resp.status != 200:
+                            raise ValueError(f"HTTP {resp.status}")
+                        answers.append(sunforecast.face_watts(await resp.json(), face["kwp"]))
+                if watts := sunforecast.together(answers, panels["inverter"]):
+                    panels["watts"], panels["asked_at"] = watts, hass.loop.time()
+                    devices["dirty"] = True
+            report = _forecast_report()
+            if report and not secondary:
+                used = report[report["source"]]
+                hass.states.async_set(SOLAR_FORECAST_SENSOR, used[0], {
+                    "friendly_name": "Prévision solaire APER HEMS (aujourd'hui)",
+                    "icon": "mdi:solar-power-variant",
+                    "unit_of_measurement": "kWh",
+                    "tomorrow_kwh": used[1],
+                    "source": "Capteurs choisis dans le plugin" if report["source"] == "sensors" else "Panneaux dessinés dans le Cockpit",
+                    "aper_kwh": report["aper"],
+                    "sensors_kwh": report["sensors"],
+                    "attribution": "Weather data by Open-Meteo.com",
+                })
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as err:
+            _LOGGER.debug("Sun of the panels not read: %s", err)
+        finally:
+            panels["busy"] = False
+
     async def _collect(start: datetime, end: datetime) -> dict:
         """Measurements between two UTC dates, per quarter of an hour, in the format of /api/energydata.
 
@@ -544,11 +638,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         # The solar forecast: read now, and kept for the quarters sent later (the sensors only give today and tomorrow); sent
         # from the start of the period, the future included, for the planning of the next day
         forecasts = share.own(hass, entry).setdefault("forecasts", {})
-        forecast_entities = [
-            field.get(key) for field in entry.options.get(CONF_SOLAR_FIELDS, [])
-            for key in (CONF_FORECAST_TODAY_ENTITY, CONF_FORECAST_TOMORROW_ENTITY) if field.get(key)
-        ] or list(entry.options.get(CONF_SOLAR_FORECAST, []))  # the first version's list, until fields are configured
-        forecasts.update(_forecast_watts(hass, forecast_entities))
+        forecasts.update(_solar_forecast())
         oldest = dt_util.utcnow() - timedelta(hours=SOLAR_FORECAST_KEEP_HOURS)
         for moment in [m for m in forecasts if m < oldest]:
             del forecasts[moment]
@@ -866,6 +956,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                             hass.async_create_task(_proposal_check())
                         elif message.get("type") == "news":
                             hass.async_create_task(_news_check())
+                        elif message.get("type") == "panels":
+                            panels["read_at"] = float("-inf")
+                            hass.async_create_task(_panels_tick())
                         elif message.get("type") == "planning":
                             # A setting of the charge changed in the Cockpit: the planning asked again at once, not at the next
                             # quarter of an hour (a charge "Tout de suite" turned back to "Auto" ran on up to 15 minutes)
@@ -1056,7 +1149,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             "wearCt": battery.get("wear_ct", BATTERY_DEFAULTS["wear_ct"]),
             "endSoc": battery.get("end_soc", BATTERY_DEFAULTS["end_soc"]),
         } for battery in entry.options.get(CONF_BATTERIES, [])]
-        return {"cars": cars, "chargers": chargers, "batteries": batteries, "gridMaxKw": entry.options.get(CONF_GRID_MAX_KW), **_installed()}
+        return {"cars": cars, "chargers": chargers, "batteries": batteries, "gridMaxKw": entry.options.get(CONF_GRID_MAX_KW),
+                "forecast": _forecast_report(), **_installed()}
 
     def _installed() -> dict:
         """What is already installed, among the devices of "Mes appareils" (installed.py: nothing else leaves the home)."""
@@ -1829,6 +1923,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     entry.async_on_unload(async_track_time_interval(hass, _showing_tick, timedelta(seconds=1)))
     entry.async_on_unload(async_track_time_interval(hass, _proposal_check, timedelta(minutes=PROPOSAL_CHECK_MINUTES)))
     entry.async_on_unload(async_track_time_interval(hass, _news_check, timedelta(minutes=NEWS_CHECK_MINUTES)))
+    entry.async_on_unload(async_track_time_interval(hass, _panels_tick, timedelta(minutes=PANELS_CHECK_MINUTES)))
     entry.async_create_background_task(hass, _live_connection(), f"{DOMAIN}_live")
     entry.async_on_unload(async_track_time_interval(hass, _send_data, interval_td))
     entry.async_on_unload(async_track_time_interval(hass, _backfill, timedelta(hours=BACKFILL_INTERVAL_HOURS)))
@@ -1862,6 +1957,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         await _planning_tick()
         await _proposal_check()
         await _news_check()
+        await _panels_tick()
         await asyncio.sleep(60)
         await _send_data()
         await _backfill()
