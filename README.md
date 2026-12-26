@@ -58,6 +58,10 @@ Vers `aper-association.ch`, avec votre clé API :
   alarme, serrures et présence sont exclus. L'APER garde la description des entités choisies pour votre configuration, jamais leurs valeurs.
 
 L'APER ne peut rien changer dans votre Home Assistant : une configuration proposée n'est appliquée que si vous l'acceptez.
+Pour vous éviter de les chercher, l'adresse dans votre réseau (par exemple 192.168.1.42) des appareils d'énergie de la page « Mes appareils » du Cockpit
+est envoyée au site : onduleur, batterie, borne, compteur, prises connectées, climatisation. Elle est lue dans ce que Home Assistant sait déjà ; les autres appareils du réseau
+(téléphones, ordinateurs, caméras…) ne sont jamais envoyés.
+
 Votre position ne quitte Home Assistant que vers Open-Meteo, arrondie à environ 1 km, pour obtenir la météo et, si vous avez dessiné vos panneaux dans le Cockpit, le soleil attendu sur votre toit (avec sa pente et sa direction).
 
 Prévision solaire : les capteurs choisis dans « Champs solaires » (par exemple Open-Meteo Solar Forecast) sont toujours utilisés en premier. Sans eux, le plugin calcule la prévision d'après les panneaux dessinés dans le Cockpit, avec le même calcul que [Open-Meteo Solar Forecast](https://github.com/rany2/open-meteo-solar-forecast) (licence MIT, Klaas Schoute et Rany).

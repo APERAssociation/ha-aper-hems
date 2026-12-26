@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import aiohttp
 
@@ -30,7 +31,7 @@ from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
 from . import entities as entity_share
-from . import installed, instance, news, proposal, propose, share, sunforecast
+from . import installed, instance, network, news, proposal, propose, share, sunforecast
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, MissingCar, PlugAlert, missing_car_actions, missing_car_message,
                        parse_car_action, auto_message, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
@@ -1150,7 +1151,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             "endSoc": battery.get("end_soc", BATTERY_DEFAULTS["end_soc"]),
         } for battery in entry.options.get(CONF_BATTERIES, [])]
         return {"cars": cars, "chargers": chargers, "batteries": batteries, "gridMaxKw": entry.options.get(CONF_GRID_MAX_KW),
-                "forecast": _forecast_report(), **_installed()}
+                "forecast": _forecast_report(), "network": found_network["addresses"], **_installed()}
 
     def _installed() -> dict:
         """What is already installed, among the devices of "Mes appareils" (installed.py: nothing else leaves the home)."""
@@ -1166,6 +1167,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         except Exception:  # noqa: BLE001 - never stops the cars and the stations from being sent
             _LOGGER.debug("Installed integrations not read", exc_info=True)
             return {}
+
+    # The addresses of the devices of "Mes appareils" (network.py); None until read once
+    found_network: dict = {"addresses": None}
+
+    async def _read_network() -> None:
+        """From what Home Assistant already knows of the network: each source may be missing, the others are then enough."""
+        hosts, heard = [], []
+        try:
+            from homeassistant.components.dhcp.helpers import async_get_address_data_internal  # noqa: PLC0415
+
+            hosts = [(d.get("ip"), d.get("hostname"), mac) for mac, d in async_get_address_data_internal(hass).items()]
+        except Exception:  # noqa: BLE001 - not loaded, or changed by a version of Home Assistant
+            _LOGGER.debug("Network: no list of the hosts", exc_info=True)
+        try:
+            known = {str(mac).replace(":", "").lower() for _, _, mac in hosts}
+            table = await hass.async_add_executor_job(lambda: Path("/proc/net/arp").read_text(encoding="ascii"))
+            hosts += [h for h in network.neighbours(table) if h[2].replace(":", "").lower() not in known]
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Network: no neighbours", exc_info=True)
+        try:
+            from homeassistant.components.zeroconf import async_get_instance  # noqa: PLC0415
+
+            heard = network.services(await async_get_instance(hass))
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Network: nothing announced", exc_info=True)
+        found_network["addresses"] = network.find(hosts, heard)
 
     devices = {"dirty": True, "busy": False, "last_sent": 0.0}
 
@@ -1191,6 +1218,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         devices["dirty"] = False
         devices["last_sent"] = now
         try:
+            if found_network["addresses"] is None or now - devices.get("network", 0.0) >= DEVICES_HEARTBEAT_SECONDS:
+                devices["network"] = now
+                await _read_network()
             async with session.post(
                 DEVICES_API_URL, json=_devices(), headers=headers, timeout=aiohttp.ClientTimeout(total=20)
             ) as resp:

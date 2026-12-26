@@ -5,6 +5,10 @@
     "@marccarrard"
   ],
   "config_flow": true,
+  "after_dependencies": [
+    "dhcp",
+    "zeroconf"
+  ],
   "dependencies": [
     "recorder"
   ],
@@ -12,5 +16,5 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/APERAssociation/ha-aper-hems/issues",
   "requirements": [],
-  "version": "1.24.0"
+  "version": "1.25.0"
 }
