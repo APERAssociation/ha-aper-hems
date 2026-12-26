@@ -17,7 +17,7 @@ if "aper_hems" not in sys.modules:
     package.__path__ = [str(PACKAGE)]
     sys.modules["aper_hems"] = package
 
-from aper_hems.sunforecast import day_kwh, face_watts, faces_of, question, together  # noqa: E402
+from aper_hems.sunforecast import day_kwh, face_watts, faces_of, learn, produced, question, together, without_day  # noqa: E402
 
 NOON = datetime(2026, 6, 21, 12, 0, tzinfo=timezone.utc)
 QUARTER = timedelta(minutes=15)
@@ -64,6 +64,51 @@ class SunForecastTests(unittest.TestCase):
     def test_the_energy_of_a_day(self):
         watts = {NOON + i * QUARTER: 2000.0 for i in range(-4, 8)}
         self.assertEqual(4.0, day_kwh(watts, NOON, NOON + timedelta(hours=2)))
+
+    @staticmethod
+    def weeks(share, days=30):
+        """8 kWp under 4 kW of possible sun from 6 to 18 h UTC; share(age in days, hour): the part really given."""
+        expected, real, now = {}, {}, datetime(2026, 6, 30, 3, 0, tzinfo=timezone.utc)
+        for age in range(1, days + 1):
+            for hour in range(24):
+                at = now.replace(hour=hour) - timedelta(days=age)
+                sun = 4000.0 if 6 <= hour < 18 else 0.0
+                expected.update({at + i * QUARTER: sun for i in range(4)})
+                real[at] = sun / 1000 * share(age, hour)
+        return learn(expected, real, 8.0, now)
+
+    def test_nothing_measured_yet_counts_the_usual_losses(self):
+        learned = learn({}, {}, 8.0, NOON)
+        self.assertEqual((80, 0), (learned["percent"], learned["days"]))
+        self.assertAlmostEqual(4000, together([{NOON: 5000.0}], None, learned)[NOON])
+
+    def test_the_losses_are_learned_and_follow_the_season(self):
+        self.assertAlmostEqual(75, self.weeks(lambda age, hour: 0.75)["percent"], delta=1)
+        # 90 % three weeks ago, 60 % for ten days: the last days count more
+        self.assertLess(self.weeks(lambda age, hour: 0.6 if age <= 10 else 0.9)["percent"], 75)
+
+    def test_a_shadow_in_the_morning_lowers_only_the_morning(self):
+        hours = self.weeks(lambda age, hour: 0.3 if hour < 9 else 0.8)["hours"]
+        self.assertLess(hours[6], 0.4)
+        self.assertGreater(hours[13], 0.75)
+
+    def test_snow_or_a_stopped_inverter_teaches_nothing(self):
+        learned = self.weeks(lambda age, hour: 0.0 if age <= 5 else 0.8)
+        self.assertEqual(25, learned["days"])
+        self.assertAlmostEqual(80, learned["percent"], delta=1)
+        self.assertEqual((80, 0), (self.weeks(lambda age, hour: 0.0)["percent"], self.weeks(lambda age, hour: 0.0)["days"]))
+        # Never beyond what is possible, whatever the sensor says
+        self.assertLessEqual(max(self.weeks(lambda age, hour: 50)["hours"]), 1.3)
+
+    def test_the_production_of_the_site_strange_hours_left_out(self):
+        hours = [{"start": "2026-06-21T12:00:00Z", "kwh": 4.2}, {"start": "x", "kwh": 1}, {"start": "2026-06-21T13:00:00Z", "kwh": -1}, 7]
+        self.assertEqual({NOON: 4.2}, produced({"hours": hours}))
+        self.assertEqual({}, produced(None))
+
+    def test_a_sensor_without_the_forecast_of_the_day_is_refused(self):
+        states = {"today_entity": ("250", {"unit_of_measurement": "W"}), "tomorrow_entity": ("4.5", {"watts": {}})}
+        self.assertEqual(["today_entity"], without_day(states))
+        self.assertEqual([], without_day({"today_entity": ("unavailable", {}), "tomorrow_entity": None}))
 
 
 if __name__ == "__main__":

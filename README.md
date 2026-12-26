@@ -64,6 +64,6 @@ est envoyée au site : onduleur, batterie, borne, compteur, prises connectées, 
 
 Votre position ne quitte Home Assistant que vers Open-Meteo, arrondie à environ 1 km, pour obtenir la météo et, si vous avez dessiné vos panneaux dans le Cockpit, le soleil attendu sur votre toit (avec sa pente et sa direction).
 
-Prévision solaire : les capteurs choisis dans « Champs solaires » (par exemple Open-Meteo Solar Forecast) sont toujours utilisés en premier. Sans eux, le plugin calcule la prévision d'après les panneaux dessinés dans le Cockpit, avec le même calcul que [Open-Meteo Solar Forecast](https://github.com/rany2/open-meteo-solar-forecast) (licence MIT, Klaas Schoute et Rany).
+Prévision solaire : les capteurs choisis dans « Champs solaires » (par exemple Open-Meteo Solar Forecast) sont toujours utilisés en premier. Sans eux, le plugin calcule la prévision d'après les panneaux dessinés dans le Cockpit, avec le même calcul que [Open-Meteo Solar Forecast](https://github.com/rany2/open-meteo-solar-forecast) (licence MIT, Klaas Schoute et Rany). Une fois par jour, il la corrige avec ce que vos panneaux ont vraiment produit ces 30 derniers jours, heure par heure : pertes, ombres et saisons sont ainsi prises en compte.
 
 Météo : données [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), demandées par votre Home Assistant.

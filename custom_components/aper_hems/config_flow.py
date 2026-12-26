@@ -25,7 +25,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import dt as dt_util
 
-from . import entities, instance, proposal, propose, share
+from . import entities, instance, proposal, propose, share, sunforecast
 from .const import (
     CONF_API_KEY,
     CONF_GRID_MAX_KW,
@@ -478,11 +478,15 @@ class AperHemsOptionsFlow(OptionsFlow):
 
     async def async_step_add_solar_field(self, user_input=None):
         return await self._edit_step("add_solar_field", CONF_SOLAR_FIELDS, self._solar_field_schema, self._solar_field_from_input,
-                                     user_input, adding=True)
+                                     user_input, adding=True, validate=self._solar_field_errors)
 
     async def async_step_edit_solar_field(self, user_input=None):
         return await self._edit_step("edit_solar_field", CONF_SOLAR_FIELDS, self._solar_field_schema, self._solar_field_from_input,
-                                     user_input, adding=False)
+                                     user_input, adding=False, validate=self._solar_field_errors)
+
+    def _solar_field_errors(self, user_input: dict) -> dict:
+        states = {k: self.hass.states.get(user_input[k]) for k in (CONF_FORECAST_TODAY_ENTITY, CONF_FORECAST_TOMORROW_ENTITY) if user_input.get(k)}
+        return {k: "not_a_forecast" for k in sunforecast.without_day({k: (s.state, s.attributes) if s else None for k, s in states.items()})}
 
     @staticmethod
     def _solar_field_from_input(user_input: dict) -> dict:

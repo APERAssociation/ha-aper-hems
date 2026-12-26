@@ -77,7 +77,10 @@ from .const import (
     PANELS_API_URL,
     PANELS_CHECK_MINUTES,
     PANELS_FORECAST_MINUTES,
+    PANELS_LEARN_AGAIN_MINUTES,
+    PANELS_LEARN_MINUTES,
     PANELS_READ_MINUTES,
+    PRODUCTION_API_URL,
     SOLAR_FORECAST_SENSOR,
     PROPOSAL_CHECK_MINUTES,
     NEWS_API_URL,
@@ -496,7 +499,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
     # The forecast of the panels drawn in the Cockpit (sunforecast.py), for the homes without the sensors of a forecast integration
     panels = {"faces": [], "inverter": None, "watts": {}, "source": None, "loaded": False, "busy": False,
-              "read_at": float("-inf"), "asked_at": float("-inf")}
+              "read_at": float("-inf"), "asked_at": float("-inf"), "learned": None, "learn_at": float("-inf")}
 
     def _sensors_forecast() -> dict[datetime, float]:
         """The forecast of the sensors chosen in the options, as always."""
@@ -520,7 +523,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         today = dt_util.start_of_local_day()
         days = [today, dt_util.start_of_local_day(today + timedelta(hours=36)), dt_util.start_of_local_day(today + timedelta(hours=60))]
         of = lambda watts: [sunforecast.day_kwh(watts, a, b) for a, b in zip(days, days[1:])] if watts else None  # noqa: E731
-        return {"source": "sensors" if chosen else "aper", "sensors": of(chosen), "aper": of(panels["watts"])}
+        return {"source": "sensors" if chosen else "aper", "sensors": of(chosen), "aper": of(panels["watts"]),
+                "learned": {k: panels["learned"][k] for k in ("days", "percent")} if panels["learned"] else None}
+
+    async def _panels_sun(face: dict, past: bool = False) -> dict[datetime, float]:
+        """What one face would give without any loss, in the days to come or in the last weeks."""
+        asked = sunforecast.question(hass.config.latitude, hass.config.longitude, face, past)
+        async with session.get(WEATHER_API_URL, params=asked, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+            if resp.status != 200:
+                raise ValueError(f"HTTP {resp.status}")
+            return sunforecast.face_watts(await resp.json(), face["kwp"])
+
+    async def _panels_learn():
+        """Once a day: what these panels really gave in the last weeks, against the sun they received."""
+        if not panels["faces"] or hass.config.latitude is None or hass.config.longitude is None or hass.loop.time() < panels["learn_at"]:
+            return
+        # Tried again in an hour when something fails; what was learned before is kept
+        panels["learn_at"] = hass.loop.time() + PANELS_LEARN_AGAIN_MINUTES * 60
+        async with session.get(PRODUCTION_API_URL, headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as resp:
+            if resp.status != 200:
+                return
+            real = sunforecast.produced(await resp.json())
+        past = sunforecast.together([await _panels_sun(face, past=True) for face in panels["faces"]])
+        panels["learned"] = sunforecast.learn(past, real, sum(f["kwp"] for f in panels["faces"]), dt_util.utcnow())
+        panels["learn_at"] = hass.loop.time() + PANELS_LEARN_MINUTES * 60
+        panels["asked_at"] = float("-inf")
 
     async def _panels_tick(_now=None):
         """Reads the panels drawn (at the start, when the site says they changed, now and then), then the sun they will receive."""
@@ -539,13 +566,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                         faces, inverter = sunforecast.faces_of(await resp.json())
                         panels["read_at"] = clock
                         if (faces, inverter) != (panels["faces"], panels["inverter"]):
-                            panels.update(faces=faces, inverter=inverter, watts={}, asked_at=float("-inf"))
+                            panels.update(faces=faces, inverter=inverter, watts={}, asked_at=float("-inf"), learned=None, learn_at=float("-inf"))
                             await store.async_save({"faces": faces, "inverterKw": inverter})
                             devices["dirty"] = True
         except asyncio.CancelledError:
             raise
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as err:
             _LOGGER.debug("Panels not read: %s", type(err).__name__)
+        try:
+            await _panels_learn()
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as err:
+            _LOGGER.debug("Panels not learned: %s", type(err).__name__)
         try:
             # Too old to be trusted (Open-Meteo not reached for a day): no forecast rather than a wrong one
             if panels["watts"] and hass.loop.time() - panels["asked_at"] > 86400:
@@ -555,12 +588,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                     and hass.loop.time() - panels["asked_at"] >= PANELS_FORECAST_MINUTES * 60):
                 answers = []
                 for face in panels["faces"]:
-                    async with session.get(WEATHER_API_URL, params=sunforecast.question(latitude, longitude, face),
-                                           timeout=aiohttp.ClientTimeout(total=20)) as resp:
-                        if resp.status != 200:
-                            raise ValueError(f"HTTP {resp.status}")
-                        answers.append(sunforecast.face_watts(await resp.json(), face["kwp"]))
-                if watts := sunforecast.together(answers, panels["inverter"]):
+                    answers.append(await _panels_sun(face))
+                learned = panels["learned"] or sunforecast.learn({}, {}, sum(f["kwp"] for f in panels["faces"]), dt_util.utcnow())
+                if watts := sunforecast.together(answers, panels["inverter"], learned):
                     panels["watts"], panels["asked_at"] = watts, hass.loop.time()
                     devices["dirty"] = True
             report = _forecast_report()

@@ -216,7 +216,10 @@ PLUGGED_CAR_API_URL = f"{API_BASE_URL}/api/energydata/plugged-car"
 # The configuration the APER proposes, waiting for the member to accept it or not, and their answer (/{id})
 # The panels drawn in the Cockpit ("Mes panneaux"), and how often Open-Meteo is asked the sun they will receive (sunforecast.py)
 PANELS_API_URL = f"{API_BASE_URL}/api/energydata/panels"
+PRODUCTION_API_URL = f"{API_BASE_URL}/api/energydata/production"
 PANELS_FORECAST_MINUTES = 30
+# What the panels really gave is learned from once a day (sunforecast.learn), sooner when it could not be read
+PANELS_LEARN_MINUTES, PANELS_LEARN_AGAIN_MINUTES = 1440, 60
 PANELS_CHECK_MINUTES = 5
 PANELS_READ_MINUTES = 360
 SOLAR_FORECAST_SENSOR = "sensor.aper_hems_prevision_solaire"
