@@ -2,7 +2,7 @@
   "domain": "aper_hems",
   "name": "APER HEMS",
   "codeowners": [
-    "@marccarrard"
+    "@agilos1976"
   ],
   "config_flow": true,
   "after_dependencies": [
