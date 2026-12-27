@@ -29,7 +29,10 @@ from ..const import (
     DONE_AFTER_MINUTES,
     DEFAULT_MAX_CURRENT,
     DEFAULT_MIN_CURRENT,
+    GRID_HOLD_MINUTES,
+    GRID_HOLD_NEAR_W,
     GRID_RAISE_MARGIN_W,
+    GRID_SETTLED_SECONDS,
     PHASE_VOLTS,
     PHASES_MONO,
     PHASES_SWITCHABLE,
@@ -117,7 +120,7 @@ class ChargerControl:
                                                 "sun_low_since": None, "sun_phases": None, "sun_phases_since": None,
                                                 "sun_floor": False,
                                                 "started_at": None, "start_tries": 0, "ran": False, "restarts": 0,
-                                                "full": False})
+                                                "full": False, "house_w": None, "house_at": None, "set_at": None})
         kind = charger.get(CONF_CHARGER_PHASES)
         # Its phases: three for a three-phase station (6 A = 4.2 kW), one for a single-phase one, as planned for a switchable one
         phases = 3 if kind == PHASES_TRI else 1 if kind == PHASES_MONO else int(quarter.get("carPhases") or 3)
@@ -133,6 +136,29 @@ class ChargerControl:
             return None
         car_w = (driver.current_a() or 0) * PHASE_VOLTS * phases if driver.is_running() else 0
         return math.floor((car_w + self.grid_max_w - grid - margin_w) / (PHASE_VOLTS * phases))
+
+    def _watch_house(self, driver: ChargerDriver, state: dict, phases: int, now: datetime, cut: bool = False) -> None:
+        """What the house takes from the grid without the car nor the battery, kept from the moment the car is lowered for it, as long
+        as it comes back."""
+        values = self.live_values()
+        if values.get("grid") is None or not driver.is_running():
+            return
+        if state.get("house_at") is not None and now - state["house_at"] >= timedelta(minutes=GRID_HOLD_MINUTES):
+            state["house_w"] = state["house_at"] = None
+        held = state.get("house_w")
+        settled = state.get("set_at") is None or now - state["set_at"] >= timedelta(seconds=GRID_SETTLED_SECONDS)
+        if (held is None and not cut) or (held is not None and not settled):
+            return
+        house = values["grid"] - (driver.current_a() or 0) * PHASE_VOLTS * phases - (values.get("battery") or 0)
+        if held is None or house >= held - GRID_HOLD_NEAR_W:
+            state["house_w"], state["house_at"] = max(house, held if held is not None else house), now
+
+    def _hold_cap(self, state: dict, phases: int) -> int | None:
+        """The highest current that would fit if the house took again what made the car be lowered (None: nothing kept)."""
+        if state.get("house_w") is None or self.grid_max_w is None:
+            return None
+        battery = self.live_values().get("battery") or 0
+        return math.floor((self.grid_max_w - state["house_w"] - battery - GRID_RAISE_MARGIN_W) / (PHASE_VOLTS * phases))
 
     def _limit_reason(self) -> str:
         grid = self.live_values().get("grid") or 0
@@ -150,16 +176,19 @@ class ChargerControl:
             return
         low = int(charger.get(CONF_CHARGER_MIN_CURRENT, DEFAULT_MIN_CURRENT))
         cap = self._grid_cap(driver, phases, 0)
+        self._watch_house(driver, state, phases, now)
         known = state["current"] if test and state["current"] is not None else driver.current_a()
         if cap is None or known is None or known <= max(low, cap):
             return
         amperes = max(low, cap)
+        self._watch_house(driver, state, phases, now, cut=True)
         # A charge started by hand: the current it had, to give it back
         if not state["want"] and state["manual"] is None:
             state["manual"] = int(known)
         if await self._send(name, driver, test, f"{amperes} A", lambda: driver.set_current(amperes), self._limit_reason(),
                             current_a=amperes):
             state["current"] = amperes
+            state["set_at"] = now
 
     async def _send(self, name: str, driver: ChargerDriver, test: bool, command: str, action, reason: str, **extra) -> bool:
         if not test:
@@ -602,21 +631,28 @@ class ChargerControl:
             if state.get("sun_floor") and available < low * PHASE_VOLTS * phases:
                 what = "Auto, moins cher que plus tard" if state["sun_floor"] == "surplus" else "Soleil au-dessus du talon"
                 reason = f"{what} : courant minimal (surplus {round(max(0.0, available))} W)"
-        # Never above the connection: lowered at once, raised only with a margin left (no going up and down)
+        # Never above the connection: lowered at once, raised only with a margin left, and not above what fitted the last time the house
+        # took more (no going up and down)
+        self._watch_house(driver, state, phases, now)
         cap = self._grid_cap(driver, phases, 0)
         if cap is not None and (known is None or amperes > known):
-            cap = max(self._grid_cap(driver, phases, GRID_RAISE_MARGIN_W), min(known or 0, cap))
+            room = self._grid_cap(driver, phases, GRID_RAISE_MARGIN_W)
+            hold = self._hold_cap(state, phases)
+            cap = max(room if hold is None else min(room, hold), min(known or 0, cap))
         if cap is not None and amperes > cap:
             amperes = max(low, cap)
             if known is not None and amperes == known:
                 return
             reason = self._limit_reason()
+            if known is not None and amperes < known:
+                self._watch_house(driver, state, phases, now, cut=True)
         if known is None or abs(known - amperes) >= 1:
             extra = {"current_a": amperes, "phases": phases}
             if surplus_w is not None:
                 extra["surplus_w"] = surplus_w
             if await send(f"{amperes} A", lambda: driver.set_current(amperes), reason, **extra):
                 state["current"] = amperes
+                state["set_at"] = now
 
     def battery_advance_kwh(self, data: dict | None, now: datetime) -> float | None:
         """How far the battery of the house is ahead of the planning now (kWh, negative: behind): its live level against the

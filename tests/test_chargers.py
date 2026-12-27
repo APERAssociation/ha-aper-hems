@@ -1088,7 +1088,31 @@ class GridLimitTests(unittest.IsolatedAsyncioTestCase):
         # The oven off: 14 A (9699 W) + 500 W
         h.grid = 10199
         await h.tick(planning("charge"), minutes=1)
+        # It may come back: not raised for half an hour
+        self.assertEqual(h.station.sent(), ["14 A"])
+        await h.tick(planning("charge", generated=NOW + timedelta(minutes=30)), minutes=32)
         self.assertEqual(h.station.sent(), ["14 A", "16 A"])
+
+    async def test_no_going_up_and_down_with_a_heat_pump_that_comes_and_goes(self):
+        # As seen one night: 17 kW, the house at 9.6 kW, 12.5 kW ten minutes out of twenty
+        h = Harness(FakeWallbox(status="Charging", current=6), grid_max_w=17000)
+        for second in range(0, 90 * 60, 10):
+            minute = second / 60
+            h.grid = (12458 if minute % 20 >= 10 else 9600) + h.station.current * 692.8
+            await h.protect(planning("charge", generated=NOW + timedelta(minutes=minute)), minutes=minute)
+            if second % 60 == 0:
+                await h.tick(planning("charge", generated=NOW + timedelta(minutes=minute)), minutes=minute)
+            self.assertLessEqual(h.station.current * 692.8 + (12458 if minute % 20 >= 10 else 9600), 17000)
+        self.assertEqual(h.station.sent(), ["10 A", "6 A"])
+
+    async def test_the_battery_that_stops_charging_leaves_its_room_to_the_car(self):
+        h = Harness(FakeWallbox(status="Charging", current=16), grid=4000 + 9000 + 16 * 692.8, battery=9000, grid_max_w=17000)
+        await h.protect(planning("charge"))
+        self.assertEqual(h.station.sent(), ["6 A"])
+        # The battery done: only the house is kept in mind, not what the battery took
+        h.battery, h.grid = 0, 4000 + 6 * 692.8
+        await h.tick(planning("charge"), minutes=2)
+        self.assertEqual(h.station.sent(), ["6 A", "10 A"])
 
     async def test_raises_only_with_a_margin(self):
         h = Harness(FakeWallbox(status="Charging", current=14), grid=11800, grid_max_w=12000)

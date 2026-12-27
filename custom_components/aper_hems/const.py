@@ -160,6 +160,12 @@ START_TRIES = 5
 # few seconds), and raised again only when this margin is left under it (no going up and down)
 GRID_PROTECT_SECONDS = 5
 GRID_RAISE_MARGIN_W = 300
+# After a cut, what the house took then is kept in mind this long (a heat pump or a boiler coming back every 20 minutes): the car is not
+# raised above what would have fitted. Coming back this close to it, it counts again
+GRID_HOLD_MINUTES = 30
+GRID_HOLD_NEAR_W = 500
+# What the car takes follows a new current with a delay: the house is not measured before
+GRID_SETTLED_SECONDS = 60
 # A charge on the grid starts at the lowest current, then goes up by this much each minute at most (6 → 10 → 14 → 16 A): the
 # grid shows what the car really takes before more is asked, never a jump of 11 kW on a house already loaded
 RAMP_STEP_A = 4
