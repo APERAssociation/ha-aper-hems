@@ -33,7 +33,7 @@ from . import consumers as consumer_math
 from . import entities as entity_share
 from . import installed, instance, network, news, proposal, propose, share, sunforecast
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, MissingCar, PlugAlert, missing_car_actions, missing_car_message,
-                       parse_car_action, auto_message, charge_actions, charged_message, day_words,
+                       parse_car_action, auto_message, car_level, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
 from . import drivers
 from .drivers.check import run_check
@@ -1141,13 +1141,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         unit = (hass.states.get(entity_id).attributes.get("unit_of_measurement") or "").lower().strip()
         return value / 1000 if unit == "wh" else value
 
+    def _car_level(car: dict) -> tuple[float | None, str | None]:
+        """The level of a car, or what its sensor gives when it is not a percentage (announce.car_level); said once to the member."""
+        entity = car.get(CONF_CAR_SOC_ENTITY)
+        state = hass.states.get(entity) if entity else None
+        level, wrong = car_level(state.state, state.attributes.get("unit_of_measurement")) if state is not None else (None, None)
+        if wrong is not None and entity not in wrong_levels and not secondary:
+            wrong_levels.add(entity)
+            persistent_notification.async_create(
+                hass, f"Le capteur choisi pour le niveau ({entity}) donne « {wrong} » : ce n'est pas un pourcentage, il n'est pas utilisé. "
+                "Choisissez celui en % dans APER HEMS › Configurer › Voitures électriques.",
+                f"APER HEMS · niveau de {car[CONF_NAME]}", f"{DOMAIN}_level_{entity}")
+        return level, wrong
+
+    wrong_levels: set[str] = set()
+
     def _devices() -> dict:
         """The cars, charging stations and solar batteries of the options, with the state of their entities (read by the site)."""
         cars = [{
             "name": car[CONF_NAME],
             "brand": car.get(CONF_CAR_BRAND),
             "capacityKwh": car.get(CONF_CAR_CAPACITY),
-            "soc": _read_number(car.get(CONF_CAR_SOC_ENTITY)),
+            "soc": _car_level(car)[0],
+            "wrongLevel": _car_level(car)[1],
             "status": _read_state(car.get(CONF_CAR_STATUS_ENTITY)),
             # What the status measures (Home Assistant's device class): "plug" says plugged in or not, "battery_charging" only
             # whether it charges (its "off" says nothing of the cable)
@@ -1600,13 +1616,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         stations = entry.options.get(CONF_CHARGERS, [])
         for name, done, started, ended in charger_control.watch_ends(now):
             car = data.get("carName") if data.get("chargerName") == name or len(stations) == 1 else None
-            soc = None
-            entity = next((c.get(CONF_CAR_SOC_ENTITY) for c in entry.options.get(CONF_CARS, []) if c.get(CONF_NAME) == car), None)
-            state = hass.states.get(entity) if entity else None
-            try:
-                soc = float(state.state) if state is not None else None
-            except (TypeError, ValueError):
-                soc = None
+            soc = next((_car_level(c)[0] for c in entry.options.get(CONF_CARS, []) if c.get(CONF_NAME) == car), None)
             said = (refused_message(car, soc) if started is None
                     else charged_message(car, soc, data.get("carTargetSoc") if car else None, started, ended, done, dt_util.as_local))
             if said is not None:

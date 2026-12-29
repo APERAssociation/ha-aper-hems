@@ -92,6 +92,21 @@ def next_charge_message(data: dict | None, now: datetime, local: Callable[[datet
     return title, message
 
 
+def car_level(state: str | None, unit: str | None) -> tuple[float | None, str | None]:
+    """(level in %, what the sensor gives when it is not a level): the range of a car ("331 km") is not a level, even under 100;
+    (None, None) without a value."""
+    try:
+        value = float(state)
+    except (TypeError, ValueError):
+        return None, None
+    unit = (unit or "").strip()
+    if value != value or value in (float("inf"), float("-inf")):
+        return None, None
+    if unit not in ("", "%") or not 0 <= value <= 100:
+        return None, f"{value:g} {unit}".strip()
+    return value, None
+
+
 def charged_message(car: str | None, soc: float | None, target: float | None, started: datetime, ended: datetime,
                     done: bool, local: Callable[[datetime], datetime]) -> tuple[str, str] | None:
     """(title, message) of a charge that is over: the car asks for nothing more (done), or it reached the level wanted in the

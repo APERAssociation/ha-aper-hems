@@ -26,6 +26,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.util import dt as dt_util
 
 from . import entities, instance, proposal, propose, share, sunforecast
+from .announce import car_level
 from .const import (
     CONF_API_KEY,
     CONF_GRID_MAX_KW,
@@ -695,10 +696,18 @@ class AperHemsOptionsFlow(OptionsFlow):
         return await self._list_step("cars", CONF_CARS, "une voiture", label, describe, user_input)
 
     async def async_step_add_car(self, user_input=None):
-        return await self._edit_step("add_car", CONF_CARS, self._car_schema, self._car_from_input, user_input, adding=True)
+        return await self._edit_step("add_car", CONF_CARS, self._car_schema, self._car_from_input, user_input, adding=True,
+                                     validate=self._car_errors)
 
     async def async_step_edit_car(self, user_input=None):
-        return await self._edit_step("edit_car", CONF_CARS, self._car_schema, self._car_from_input, user_input, adding=False)
+        return await self._edit_step("edit_car", CONF_CARS, self._car_schema, self._car_from_input, user_input, adding=False,
+                                     validate=self._car_errors)
+
+    def _car_errors(self, user_input: dict) -> dict:
+        """A sensor that gives something else than a percentage (the range in km) is refused."""
+        state = self.hass.states.get(user_input[CONF_CAR_SOC_ENTITY]) if user_input.get(CONF_CAR_SOC_ENTITY) else None
+        wrong = car_level(state.state, state.attributes.get("unit_of_measurement"))[1] if state is not None else None
+        return {CONF_CAR_SOC_ENTITY: "not_a_level"} if wrong is not None else {}
 
     @staticmethod
     def _car_from_input(user_input: dict) -> dict:

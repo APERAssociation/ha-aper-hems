@@ -447,6 +447,7 @@
       }
     },
     "error": {
+      "not_a_level": "Ce capteur ne donne pas un pourcentage (c'est peut-être l'autonomie en km). Choisissez le niveau de la batterie, en %.",
       "car_entity": "C'est une commande de la voiture, pas de la borne : le HEMS ne pilote jamais la voiture. Choisissez l'entité de la borne elle-même.",
       "not_a_forecast": "Ce capteur ne contient pas la prévision de la journée. Choisissez celui de l'énergie du jour, par exemple « …_energy_production_today » ou « …_energy_production_tomorrow ».",
       "current_range": "Le courant maximal doit être au moins égal au courant minimal.",

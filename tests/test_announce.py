@@ -19,7 +19,7 @@ if "aper_hems" not in sys.modules:
     package.__path__ = [str(PACKAGE)]
     sys.modules["aper_hems"] = package
 
-from aper_hems.announce import (MissingCar, PlugAlert, auto_message, charge_actions, charged_message,  # noqa: E402
+from aper_hems.announce import (MissingCar, PlugAlert, auto_message, car_level, charge_actions, charged_message,  # noqa: E402
                                 missing_car_actions, missing_car_message, next_charge_message, parse_car_action,
                                 parse_departure, parse_price, read_state, refused_message, says_plugged)
 
@@ -191,6 +191,15 @@ class AnnounceTests(unittest.TestCase):
         self.assertEqual(message, "Audi Q4 a fini de charger à 70 % : elle ne demande plus d'énergie. Recharge de 22:00 à 23:00.")
         # A pause: under its level and still asking
         self.assertIsNone(charged_message("Audi Q4", 55, 80, start, end, False, local))
+
+    def test_a_range_in_km_is_not_a_level(self):
+        self.assertEqual((72.0, None), car_level("72", "%"))
+        self.assertEqual((72.0, None), car_level("72.0", None))
+        self.assertEqual((None, "331 km"), car_level("331", "km"))
+        self.assertEqual((None, "72 km"), car_level("72", "km"))
+        self.assertEqual((None, "331"), car_level("331", None))
+        self.assertEqual((None, None), car_level("unavailable", "%"))
+        self.assertEqual((None, None), car_level("nan", "%"))
 
     def test_the_alert_waits_for_a_car_that_says_it_is_plugged_in(self):
         alert = PlugAlert()

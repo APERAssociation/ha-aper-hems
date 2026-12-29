@@ -447,6 +447,7 @@
       }
     },
     "error": {
+      "not_a_level": "This sensor does not give a percentage (it may be the range). Choose the level of the battery, in %.",
       "car_entity": "This commands the car, not the charging station: the HEMS never drives the car. Choose the entity of the station itself.",
       "not_a_forecast": "This sensor does not hold the forecast of the whole day. Choose the energy of the day, for example “…_energy_production_today” or “…_energy_production_tomorrow”.",
       "current_range": "The maximum current must be at least the minimum current.",
