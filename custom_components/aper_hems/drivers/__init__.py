@@ -112,7 +112,15 @@ class ChargerDriver:
         await self.hass.services.async_call(domain, "set_value", {"entity_id": self.current, "value": amperes}, blocking=True)
 
     async def set_phases(self, phases: int) -> None:
-        """Locked to one or three phases; 0: chosen by the station itself."""
+        """Locked to one or three phases."""
+        raise NotImplementedError
+
+    def phase_mode(self) -> str | None:
+        """How the station chooses its phases now, in its own words; None when it cannot be read: its phases are then never changed."""
+        return None
+
+    async def restore_phases(self, mode: str) -> None:
+        """Exactly the mode phase_mode() gave before the first change."""
         raise NotImplementedError
 
 
@@ -153,6 +161,7 @@ class EaseeDriver(ChargerDriver):
     # A change of phases during a charge: the car keeps the phases it took at the start of its session (the pilot signal does
     # not carry them; a car stayed at 16 A on one phase with the station locked on three), so the charge is paused, the
     # phases changed, then resumed: about ten seconds, as the plugin Pilote did
+    PHASE_MODES = {1: "1_phase", 2: "auto_phase", 3: "3_phase"}
     PHASE_PAUSE_SECONDS = 3
     PHASE_SWITCH_SECONDS = 5
     PHASE_RESUME_SECONDS = 2
@@ -209,11 +218,35 @@ class EaseeDriver(ChargerDriver):
     async def set_current(self, amperes: int) -> None:
         await self._call("set_charger_dynamic_limit", current=amperes)
 
+    def _phase_sensor(self) -> str | None:
+        """Its "phase mode" sensor, when the member enabled it (off by default in the integration)."""
+        from homeassistant.helpers import entity_registry as er
+
+        entries = er.async_entries_for_device(er.async_get(self.hass), self._device())
+        return next((e.entity_id for e in entries if e.platform == "easee" and e.translation_key == "phase_mode"), None)
+
+    def phase_mode(self) -> str | None:
+        # An attribute of its status sensor (config.phaseMode: 1 locked to one phase, 2 automatic, 3 locked to three)
+        state = self.hass.states.get(self.status_entity) if self.status_entity else None
+        value = state.attributes.get("config_phaseMode") if state is not None else None
+        try:
+            if value is not None:
+                return self.PHASE_MODES.get(int(value))
+        except (TypeError, ValueError):
+            return None
+        try:
+            return {"single": "1_phase", "auto": "auto_phase", "three": "3_phase"}.get(self._state(self._phase_sensor()))
+        except Exception:  # noqa: BLE001 - no device, no registry: not known
+            return None
+
+    async def restore_phases(self, mode: str) -> None:
+        # Only once a charge is over: nothing to pause
+        await self._call("set_charger_phase_mode", phase_mode=mode)
+
     async def set_phases(self, phases: int) -> None:
-        mode = {1: "1_phase", 3: "3_phase"}.get(phases, "auto_phase")
-        # Locked to one or three phases while the car charges: paused, switched, resumed (left to the station's choice: only
-        # once a charge is over, nothing to pause)
-        running = phases in (1, 3) and self.is_running()
+        mode = self.PHASE_MODES[phases]
+        # While the car charges: paused, switched, resumed
+        running = self.is_running()
         if running:
             await self._call("action_command", action_command="pause")
             await asyncio.sleep(self.PHASE_PAUSE_SECONDS)

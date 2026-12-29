@@ -35,8 +35,9 @@ NOW = datetime(2026, 10, 30, 2, 0, tzinfo=timezone.utc)
 
 
 class State:
-    def __init__(self, state):
+    def __init__(self, state, attributes=None):
         self.state = state
+        self.attributes = attributes or {}
 
 
 class FakeWallbox:
@@ -113,15 +114,17 @@ class FakeEasee:
     """An Easee and Home Assistant around it: its status (chargerOpMode), its dynamic limit, its "enabled" switch, and the
     actions of the Easee integration on its device."""
 
-    def __init__(self, status="awaiting_start", current=16, car_takes=True, enabled="on", obeys_phases=True):
+    def __init__(self, status="awaiting_start", current=16, car_takes=True, enabled="on", obeys_phases=True, phase_mode="auto_phase",
+                 says_phases=True):
         self.status = status
         self.current = current
         self.car_takes = car_takes
         self.enabled = enabled
-        self.phase_mode = "auto_phase"
+        # Whether its phase mode can be read (config_phaseMode of its status sensor)
+        self.phase_mode, self.says_phases = phase_mode, says_phases
         # The phases of the session in progress: those of the phase mode when the charge started; a car keeps them until the
         # charge is paused and resumed (a phase mode changed while it charges is not seen by the car)
-        self.session_mode = "auto_phase"
+        self.session_mode = phase_mode
         # A station that does not follow the phase mode stays on three phases
         self.obeys_phases = obeys_phases
         self.calls: list[tuple[str, str, dict]] = []
@@ -134,7 +137,9 @@ class FakeEasee:
 
     def get(self, entity_id):
         value = {EASEE_STATUS: self.status, EASEE_CURRENT: str(self.current), EASEE_SWITCH: self.enabled}.get(entity_id)
-        return None if value is None else State(value)
+        modes = {"1_phase": 1, "auto_phase": 2, "3_phase": 3}
+        told = {"config_phaseMode": modes[self.phase_mode]} if entity_id == EASEE_STATUS and self.says_phases else {}
+        return None if value is None else State(value, told)
 
     async def async_call(self, domain, service, data, blocking=False):
         self.calls.append((domain, service, data))
@@ -933,6 +938,73 @@ class UnplannedSunTests(unittest.IsolatedAsyncioTestCase):
         await h.tick(self.waiting(), minutes=4)
         self.assertEqual(h.station.phase_mode, "auto_phase")
 
+    async def test_the_phase_mode_of_before_is_put_back(self):
+        for before in ("1_phase", "3_phase", "auto_phase"):
+            h = Harness(FakeEasee(status="awaiting_start", current=6, phase_mode=before), charger={**EASEE, "phases": "mono_tri"})
+            await h.tick(planning("charge", charger="Easee", phases=3 if before == "1_phase" else 1))
+            self.assertNotEqual(h.station.phase_mode, before)
+            await h.tick(planning("wait", charger="Easee"), minutes=1)
+            self.assertEqual(h.station.phase_mode, before)
+            self.assertEqual(h.control.phase_modes, {})
+
+    async def test_phases_never_changed_when_their_mode_cannot_be_read(self):
+        h = Harness(FakeEasee(status="awaiting_start", current=6, phase_mode="3_phase", says_phases=False), charger={**EASEE, "phases": "mono_tri"})
+        await h.tick(planning("charge", charger="Easee", phases=1))
+        self.assertEqual(h.station.status, "charging")
+        await h.tick(planning("wait", charger="Easee"), minutes=1)
+        self.assertFalse([word for word in h.station.sent() if "phase" in word])
+        self.assertEqual(h.station.phase_mode, "3_phase")
+
+    async def test_the_phase_mode_of_before_outlives_a_restart(self):
+        kept = {}
+
+        async def keep(modes):
+            kept.clear()
+            kept.update(modes)
+
+        charger = {**EASEE, "phases": "mono_tri"}
+        h = Harness(FakeEasee(status="awaiting_start", current=6, phase_mode="3_phase"), charger=charger)
+        h.control.keep_phase_modes = keep
+        await h.tick(planning("charge", charger="Easee", phases=1))
+        self.assertEqual(kept, {"Easee": "3_phase"})
+        # Home Assistant started again, the station not planned any more: put back once the charge is over, not during it
+        again = Harness(h.station, charger=charger)
+        again.control.phase_modes, again.control.keep_phase_modes = dict(kept), keep
+        await again.tick({})
+        self.assertEqual(h.station.phase_mode, "1_phase")
+        h.station.status = "awaiting_start"
+        await again.tick({}, minutes=1)
+        self.assertEqual(h.station.phase_mode, "3_phase")
+        self.assertEqual(kept, {})
+
+    async def test_a_phase_mode_shown_late_is_not_taken_for_the_one_of_before(self):
+        h = Harness(FakeEasee(status="awaiting_start", current=6, phase_mode="3_phase"), charger={**EASEE, "phases": "mono_tri"})
+        await h.tick(planning("charge", charger="Easee", phases=1))
+        await h.tick(planning("wait", charger="Easee"), minutes=1)
+        # Its cloud still shows the mode of the charge when the next one starts
+        h.station.phase_mode = "1_phase"
+        await h.tick(planning("charge", charger="Easee", phases=1), minutes=2)
+        await h.tick(planning("wait", charger="Easee"), minutes=3)
+        self.assertEqual(h.station.phase_mode, "3_phase")
+
+    async def test_a_phase_mode_refused_is_put_back_later(self):
+        h = Harness(FakeEasee(status="awaiting_start", current=6, phase_mode="3_phase"), charger={**EASEE, "phases": "mono_tri"})
+        await h.tick(planning("charge", charger="Easee", phases=1))
+        real = h.station.async_call
+
+        async def refuse(domain, service, data, blocking=False):
+            if service == "set_charger_phase_mode":
+                raise RuntimeError("refusé")
+            await real(domain, service, data, blocking)
+
+        h.station.async_call = refuse
+        await h.tick(planning("wait", charger="Easee"), minutes=1)
+        self.assertEqual((h.station.phase_mode, h.control.phase_modes), ("1_phase", {"Easee": "3_phase"}))
+        h.station.async_call = real
+        h.station.status = "disconnected"
+        await h.tick(planning("wait", charger="Easee"), minutes=2)
+        self.assertEqual(h.station.phase_mode, "3_phase")
+
 
 class SunFloorTests(unittest.IsolatedAsyncioTestCase):
     """"Solaire d'abord" with the house's base load: the sun above it is enough, the lowest current kept, the battery of the
@@ -1261,13 +1333,28 @@ class CheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("1386 W attendus" in text for _, text in steps))
         self.assertTrue(any("4157 W attendus" in text for _, text in steps))
 
+    async def test_the_test_puts_back_the_phase_mode_of_before(self):
+        station = FakeEasee(status="awaiting_start", current=0, phase_mode="3_phase")
+        driver = EaseeDriver(station, {**EASEE, "phases": "mono_tri"})
+        driver.device_id = "easee-device"
+        await check.run_check(station, driver, "Easee", 6, 10, 3, station.power, switchable=True)
+        self.assertIn("1_phase", station.sent())
+        self.assertEqual(station.phase_mode, "3_phase")
+
+    async def test_the_test_leaves_phases_it_cannot_read(self):
+        station = FakeEasee(status="awaiting_start", current=0, phase_mode="1_phase", says_phases=False)
+        driver = EaseeDriver(station, {**EASEE, "phases": "mono_tri"})
+        driver.device_id = "easee-device"
+        steps = await check.run_check(station, driver, "Easee", 6, 10, 3, station.power, switchable=True)
+        self.assertFalse([word for word in station.sent() if "phase" in word])
+        self.assertTrue(any("ne seront pas changées" in text for _, text in steps))
+
     async def test_an_easee_that_does_not_switch_phases_fails(self):
         station = FakeEasee(status="awaiting_start", current=0, obeys_phases=False)
         driver = EaseeDriver(station, {**EASEE, "phases": "mono_tri"})
         driver.device_id = "easee-device"
         steps = await check.run_check(station, driver, "Easee", 6, 10, 3, station.power, switchable=True)
-        self.assertFalse(steps[-2][0])
-        self.assertIn("n'a pas changé de phases", steps[-2][1])
+        self.assertTrue(any(ok is False and "n'a pas changé de phases" in text for ok, text in steps), steps)
         self.assertEqual(station.status, "awaiting_start")
 
     async def test_says_when_the_car_wants_no_energy(self):

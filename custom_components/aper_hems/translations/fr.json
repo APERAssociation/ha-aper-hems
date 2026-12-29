@@ -11,9 +11,10 @@
       },
       "show": {
         "title": "Installer avec la clé API seulement",
-        "description": "Rien n'est mesuré ni commandé pour l'instant. Ensuite, sur l'intégration : Configurer › Montrer mes entités à l'APER.",
+        "description": "Rien n'est mesuré ni commandé pour l'instant. Ensuite, sur l'intégration : Configurer › Montrer mes entités à l'APER.\n\nFacultatif : si vous cochez la case, le plugin envoie à aper-association.ch le nom des intégrations d'énergie installées et l'adresse de ces appareils dans votre réseau, pour vous aider à les relier. Vous pourrez changer d'avis dans Configurer › Mes appareils.",
         "data": {
-          "api_key": "Clé API"
+          "api_key": "Clé API",
+          "share_devices": "Envoyer mes intégrations d'énergie et l'adresse de ces appareils"
         },
         "data_description": {
           "api_key": "Votre clé API personnelle, fournie par l'APER"
@@ -111,7 +112,7 @@
           "cars": "Voitures électriques",
           "solar_fields": "Champs solaires (prévision)",
           "batteries": "Batteries solaires",
-          "planning": "Planning du HEMS",
+          "devices": "Mes appareils",
           "control": "Pilotage de la batterie",
           "chargers_control": "Pilotage des bornes",
           "show_entities": "Montrer mes entités à l'APER",
@@ -356,16 +357,16 @@
           "grid_max_kw": "Puissance maximale"
         }
       },
-      "planning": {
-        "title": "Planning du HEMS",
-        "description": "Le capteur où le plugin écrit le planning du HEMS, relu sur le site toutes les 5 minutes. Son état : d'où la maison prend son énergie dans le quart d'heure en cours (charge_grid, grid_only, solar, discharge, none) ; un 2e capteur du même nom finissant par « _car » : ce que fait la voiture (charge, wait, none). Le planning du jour et de demain est dans l'attribut « planning ». Laisser vide pour ne pas le recevoir.",
+      "devices": {
+        "title": "Mes appareils",
+        "description": "Pour vous aider à relier vos appareils, la page « Mes appareils » de votre Cockpit peut reconnaître ce qui est déjà installé et écrire l'adresse de vos appareils à votre place.\n\nSi vous cochez cette case, le plugin envoie à aper-association.ch : le nom des intégrations d'énergie installées ici et si elles fonctionnent, et l'adresse dans votre réseau (par exemple 192.168.1.42) des appareils d'énergie reconnus. Rien sur vos téléphones, ordinateurs ou caméras. Sans cette case, rien de cela n'est envoyé.",
         "data": {
-          "planning_entity": "Capteur du planning"
+          "share_devices": "Envoyer mes intégrations d'énergie et l'adresse de ces appareils"
         }
       },
       "control": {
         "title": "Pilotage de la batterie",
-        "description": "À chaque quart d'heure, le plugin met l'entité du mode sur l'option qui correspond au planning du HEMS : votre automatisation règle ensuite les consignes. Planning trop ancien (plus de 30 min) : retour à l'autoconsommation. En mode test, rien n'est changé : ce qui aurait été envoyé est écrit dans sensor.aper_hems_commandes. Vider l'entité du mode pour arrêter le pilotage.",
+        "description": "À chaque quart d'heure, le plugin met l'entité du mode sur l'option qui correspond au planning du HEMS : votre automatisation règle ensuite les consignes. Planning trop ancien (plus de 30 min) : retour à l'autoconsommation. En mode test, rien n'est changé : ce qui aurait été envoyé est écrit dans le capteur « Commandes de la batterie ». Vider l'entité du mode pour arrêter le pilotage.",
         "data": {
           "control_mode_entity": "Entité du mode de la batterie",
           "control_charge_grid": "Option pour « Charge Bat » (charge sur le réseau)",
@@ -376,7 +377,7 @@
       },
       "chargers_control": {
         "title": "Pilotage des bornes",
-        "description": "Le plugin pilote la borne sur laquelle le planning du HEMS charge la voiture, avec le pilote de sa marque (pour l'instant Wallbox) : il démarre la charge quand le planning dit « Charger VE » (Wallbox : seulement quand le statut de la borne est Preparing ou Finishing, attendu sinon) et l'arrête sinon, seulement quand le planning change d'avis (un changement à la main tient jusque-là). Chaque minute, l'ampérage : en « Solaire d'abord », sur le surplus solaire jusqu'au courant minimal de la borne ; sinon, ou sans soleil depuis 10 minutes, au maximum. Planning trop ancien (plus de 30 min) : rien n'est changé. En mode test, rien n'est commandé : ce qui l'aurait été est écrit dans sensor.aper_hems_commandes_borne.",
+        "description": "Le plugin pilote la borne sur laquelle le planning du HEMS charge la voiture. Marques pilotées : Wallbox et Easee.\n\nIl démarre la charge quand le planning le dit ou quand le soleil suffit, et règle l'ampérage chaque minute, sans dépasser la limite de votre raccordement. Une recharge que vos réglages ne veulent pas est arrêtée, chaque minute, même lancée à la main : pour charger quand même, choisissez « Tout de suite » dans le Cockpit.\n\nUne borne Easee « Mono/Tri » change de phases si besoin, puis retrouve son mode d'avant. Planning trop ancien (plus de 30 min) : rien n'est changé. En mode test, rien n'est commandé : ce qui l'aurait été est écrit dans le capteur « Commandes de la borne ».",
         "data": {
           "chargers_control": "Piloter les bornes",
           "chargers_control_test": "Mode test (ne commande rien)",
@@ -452,7 +453,6 @@
       "not_a_forecast": "Ce capteur ne contient pas la prévision de la journée. Choisissez celui de l'énergie du jour, par exemple « …_energy_production_today » ou « …_energy_production_tomorrow ».",
       "current_range": "Le courant maximal doit être au moins égal au courant minimal.",
       "soc_range": "Le niveau maximal doit être plus haut que le niveau minimal",
-      "planning_entity": "Un capteur, par exemple sensor.aper_hems_planning (lettres minuscules, chiffres et _).",
       "share_not_agreed": "Cochez la case pour les montrer, ou fermez cette fenêtre.",
       "proposal_nothing": "Cochez au moins un écran, ou choisissez « Refuser la proposition ».",
       "limits_not_agreed": "Confirmez les limites, ou fermez cette fenêtre.",
@@ -468,6 +468,28 @@
       "proposal_charging": "Une recharge est en cours. Rien n'est changé : réessayez quand elle est terminée.",
       "proposal_applied": "La configuration est appliquée. Vérifiez les valeurs en direct dans votre Cockpit. Pour l'annuler : Configurer › Revenir à la configuration précédente.",
       "proposal_undone": "La configuration précédente est remise."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "planning": {
+        "name": "Planning"
+      },
+      "action": {
+        "name": "Action de la batterie"
+      },
+      "car": {
+        "name": "Action de la voiture"
+      },
+      "commands": {
+        "name": "Commandes de la batterie"
+      },
+      "charger_commands": {
+        "name": "Commandes de la borne"
+      },
+      "solar_forecast": {
+        "name": "Prévision solaire"
+      }
     }
   },
   "services": {

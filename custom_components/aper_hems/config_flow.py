@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 from datetime import timedelta
 
 import aiohttp
@@ -30,8 +29,8 @@ from .announce import car_level
 from .const import (
     CONF_API_KEY,
     CONF_GRID_MAX_KW,
-    CONF_PLANNING_ENTITY,
-    DEFAULT_PLANNING_ENTITY,
+    CONF_SHARE_DEVICES,
+    DEVICES_SHARE_DEFAULTS,
     CONF_CONTROL_MODE_ENTITY,
     CONF_CONTROL_CHARGE_GRID,
     CONF_CONTROL_GRID_ONLY,
@@ -193,7 +192,7 @@ class AperHemsOptionsFlow(OptionsFlow):
         undo = await propose.backup_at(self.hass, self.config_entry) is not None
         return self.async_show_menu(
             step_id="init",
-            menu_options=instance.menus([*(["proposal"] if waiting else []), "grid", "consumers", "chargers", "cars", "batteries", "solar_fields", "planning", "control", "chargers_control",
+            menu_options=instance.menus([*(["proposal"] if waiting else []), "grid", "consumers", "chargers", "cars", "batteries", "solar_fields", "devices", "control", "chargers_control",
                           "show_entities", *(["proposal_undo"] if undo else [])], share.secondary(self.hass, self.config_entry)),
             description_placeholders={
                 "name": self.config_entry.title,
@@ -350,24 +349,13 @@ class AperHemsOptionsFlow(OptionsFlow):
         key = vol.Optional(CONF_GRID_MAX_KW, default=current) if current else vol.Optional(CONF_GRID_MAX_KW)
         return self.async_show_form(step_id="grid", data_schema=vol.Schema({key: power}))
 
-    # ---------- the planning of the HEMS ----------
+    # ---------- the devices recognised for the page "Mes appareils" of the Cockpit ----------
 
-    async def async_step_planning(self, user_input=None):
-        errors = {}
+    async def async_step_devices(self, user_input=None):
         if user_input is not None:
-            entity_id = (user_input.get(CONF_PLANNING_ENTITY) or "").strip().lower()
-            if entity_id and not re.fullmatch(r"sensor\.[a-z0-9_]+", entity_id):
-                errors[CONF_PLANNING_ENTITY] = "planning_entity"
-            else:
-                options = {k: v for k, v in self.config_entry.options.items() if k != CONF_PLANNING_ENTITY}
-                options[CONF_PLANNING_ENTITY] = entity_id
-                return self.async_create_entry(data=options)
-        current = self.config_entry.options.get(CONF_PLANNING_ENTITY, DEFAULT_PLANNING_ENTITY)
-        return self.async_show_form(
-            step_id="planning",
-            data_schema=vol.Schema({vol.Optional(CONF_PLANNING_ENTITY, default=current): TextSelector(TextSelectorConfig())}),
-            errors=errors,
-        )
+            return self.async_create_entry(data={**self.config_entry.options, CONF_SHARE_DEVICES: bool(user_input.get(CONF_SHARE_DEVICES))})
+        current = self.config_entry.options.get(CONF_SHARE_DEVICES, DEVICES_SHARE_DEFAULTS[CONF_SHARE_DEVICES])
+        return self.async_show_form(step_id="devices", data_schema=vol.Schema({vol.Required(CONF_SHARE_DEVICES, default=current): BooleanSelector()}))
 
     # ---------- the control of the battery ----------
 
@@ -820,9 +808,9 @@ class AperHemsConfigFlow(ConfigFlow, domain=DOMAIN):
         return AperHemsOptionsFlow()
 
     # Added beside another installation: secondary (instance.py), it drives nothing. Never the key of another one
-    def _create(self, data: dict) -> ConfigFlowResult:
+    def _create(self, data: dict, options: dict | None = None) -> ConfigFlowResult:
         title, data = instance.new([(e.entry_id, dict(e.data)) for e in self._async_current_entries()], data)
-        return self.async_create_entry(title=title, data=data)
+        return self.async_create_entry(title=title, data=data, options=options or {})
 
     # Set up at once, or with the API key only, to show one's entities to the APER and be told which one goes where
     async def async_step_user(self, user_input: dict | None = None) -> ConfigFlowResult:
@@ -840,10 +828,12 @@ class AperHemsConfigFlow(ConfigFlow, domain=DOMAIN):
                 data = {key: "" for key in _OPTIONAL_KEYS}
                 return self._create({
                     **data, CONF_GRID_ENTITY: "", CONF_GRID_IMPORT_POSITIVE: True, CONF_BATTERY_CHARGE_POSITIVE: True,
-                    CONF_UPDATE_INTERVAL: DEFAULT_UPDATE_INTERVAL, CONF_API_KEY: api_key})
+                    CONF_UPDATE_INTERVAL: DEFAULT_UPDATE_INTERVAL, CONF_API_KEY: api_key},
+                    {CONF_SHARE_DEVICES: bool(user_input.get(CONF_SHARE_DEVICES))})
             errors["base"] = error
         return self.async_show_form(step_id="show", errors=errors, data_schema=vol.Schema({
-            vol.Required(CONF_API_KEY): TextSelector(TextSelectorConfig(type="password"))}))
+            vol.Required(CONF_API_KEY): TextSelector(TextSelectorConfig(type="password")),
+            vol.Required(CONF_SHARE_DEVICES, default=DEVICES_SHARE_DEFAULTS[CONF_SHARE_DEVICES]): BooleanSelector()}))
 
     async def async_step_setup(self, user_input: dict | None = None) -> ConfigFlowResult:
         errors = {}

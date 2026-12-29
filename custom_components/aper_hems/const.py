@@ -74,9 +74,15 @@ CONF_CAR_CAPACITY = "capacity_kwh"
 # The highest power the home can take from the grid (kW: its subscription, its main breaker): the HEMS never plans a charge
 # above it
 CONF_GRID_MAX_KW = "grid_max_kw"
-# The entity that receives the planning of the HEMS (a sensor written by the plugin, e.g. "sensor.aper_hems_planning"; empty: none)
-CONF_PLANNING_ENTITY = "planning_entity"
-DEFAULT_PLANNING_ENTITY = "sensor.aper_hems_planning"
+# The entity id typed for the planning before 1.27 (a real sensor since: sensor.py): read once, to give the same id to it
+FORMER_PLANNING_ENTITY = "planning_entity"
+PLATFORMS = ["sensor"]
+# Sent only when the member ticks it: the energy integrations installed, and the address in the home of the devices of the page "Mes
+# appareils" of the Cockpit (installed.py, network.py)
+CONF_SHARE_DEVICES = "share_devices"
+DEVICES_SHARE_DEFAULTS = {
+    CONF_SHARE_DEVICES: False,
+}
 # Control of the battery: the mode entity (input_select or select) set at each quarter of an hour from the planning, the option
 # for each source of the planning, and the test mode (nothing is set, what would be is written into the commands sensor)
 CONF_CONTROL_MODE_ENTITY = "control_mode_entity"
@@ -90,9 +96,8 @@ CONTROL_DEFAULTS = {
     CONF_CONTROL_AUTO: "Mode Autoconsommation",
     CONF_CONTROL_TEST: True,
 }
-CONTROL_COMMANDS_ENTITY = "sensor.aper_hems_commandes"
-# The action of the quarter of an hour in progress with the words of the Pilote project (sensor.action_energie_actuelle), written
-# into the planning sensor's name ending in "_action", so that the automations made for it work as they are
+# The action of the quarter of an hour in progress with the words of the Pilote project (sensor.action_energie_actuelle), shown
+# by the "action" sensor, so that the automations made for it work as they are
 PILOTE_ACTIONS = {
     "charge_grid": "Charging",
     "grid_only": "Consommation sur le Grid",
@@ -103,7 +108,7 @@ PILOTE_ACTIONS = {
 CONTROL_MAX_PLANNING_AGE_MINUTES = 30
 
 # Control of the charging stations (drivers/): the station the planning charges the car on is started when the planning says
-# "charge" and stopped otherwise (only when that changes: a manual change holds until the next one), its current set every
+# "charge" and stopped otherwise (a charge the settings do not want is stopped again every minute), its current set every
 # minute: in "Solaire d'abord" on the solar surplus (down to its lowest current), at its highest otherwise or without sun.
 # Test mode: nothing is sent, what would be is written into the commands sensor of the stations
 CONF_CHARGERS_CONTROL = "chargers_control"
@@ -115,7 +120,6 @@ CHARGERS_CONTROL_DEFAULTS = {
     CONF_CHARGERS_CONTROL_TEST: True,
     CONF_CHARGERS_NOTIFY: True,
 }
-CHARGER_COMMANDS_ENTITY = "sensor.aper_hems_commandes_borne"
 # "Solaire d'abord" or "Bon tarif et soleil", plugged in, no grid charge planned: a surplus seen live (export, battery charge)
 # reaching the lowest current this long starts a charge, its current following the surplus each minute, stopped once it has
 # been under the lowest current this long (no stopping at each cloud)
@@ -228,7 +232,6 @@ PANELS_FORECAST_MINUTES = 30
 PANELS_LEARN_MINUTES, PANELS_LEARN_AGAIN_MINUTES = 1440, 60
 PANELS_CHECK_MINUTES = 5
 PANELS_READ_MINUTES = 360
-SOLAR_FORECAST_SENSOR = "sensor.aper_hems_prevision_solaire"
 PROPOSAL_API_URL = f"{API_BASE_URL}/api/energydata/proposal"
 # Asked again this often (the live connection says at once that there is one)
 PROPOSAL_CHECK_MINUTES = 15

@@ -16,6 +16,7 @@ Kept apart from Home Assistant (everything it reads comes in) so that it can be 
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
@@ -63,6 +64,10 @@ def parse_time(value: str | None) -> datetime | None:
         return None
 
 
+# How long a station may show its former phase mode after a change (seconds)
+PHASE_MODE_LATE_SECONDS = 600
+
+
 class ChargerControl:
     """hass: to drive the stations; chargers: the stations of the options; live_values(): the grid (+ import) and the
     battery (+ charge) in W; production_w(): the sun now in W; grid_max_w: what the home may take from the grid (W, None:
@@ -71,7 +76,8 @@ class ChargerControl:
 
     def __init__(self, hass, chargers: list[dict], live_values: Callable, production_w: Callable,
                  log: Callable, warn: Callable = lambda text: None, grid_max_w: float | None = None,
-                 driver_factory: Callable[..., ChargerDriver | None] = driver_for) -> None:
+                 driver_factory: Callable[..., ChargerDriver | None] = driver_for, phase_modes: dict[str, str] | None = None,
+                 keep_phase_modes: Callable | None = None) -> None:
         self.hass = hass
         self.chargers = chargers
         self.live_values = live_values
@@ -80,6 +86,13 @@ class ChargerControl:
         self.warn = warn
         self.grid_max_w = grid_max_w if grid_max_w and grid_max_w > 0 else None
         self.driver_factory = driver_factory
+        # By station whose phases were changed, the mode it had before; kept by keep_phase_modes until it is put back
+        self.phase_modes: dict[str, str] = dict(phase_modes or {})
+        self.keep_phase_modes = keep_phase_modes
+        # The mode just put back and when: the station (its cloud) goes on showing the one of the charge for a while
+        self.put_back: dict[str, tuple[str, float]] = {}
+        # A station not driven any more that refused its mode: when it was last tried
+        self.release_tried: dict[str, float] = {}
         # By station: what the planning wanted last (to act only when it changes), a start waiting for the car to be plugged
         # in, the current set, whether nothing more is done until the car is unplugged, and the current of a charge
         # started by hand before the connection lowered it
@@ -92,6 +105,38 @@ class ChargerControl:
         self.first_tick: datetime | None = None
         # Whether the battery of the house is far enough ahead of the planning to give to a car charging on the sun
         self.battery_ahead = False
+
+    async def remember_phases(self, name: str, driver: ChargerDriver) -> bool:
+        """The phase mode of the station kept before the first change, to put exactly that back; False when it cannot be read."""
+        if name in self.phase_modes:
+            return True
+        last, at = self.put_back.get(name, (None, 0.0))
+        mode = last if last and time.monotonic() - at < PHASE_MODE_LATE_SECONDS else driver.phase_mode()
+        if mode is None:
+            return False
+        self.phase_modes[name] = mode
+        if self.keep_phase_modes is not None:
+            await self.keep_phase_modes(self.phase_modes)
+        return True
+
+    async def _forget_phases(self, name: str) -> None:
+        if self.phase_modes.pop(name, None) is not None and self.keep_phase_modes is not None:
+            await self.keep_phase_modes(self.phase_modes)
+
+    async def release_phases(self, but: str | None = None) -> None:
+        """The stations not driven any more whose phases were changed (a restart of Home Assistant, a control turned off, another
+        station planned): put back once no car charges on them."""
+        for name in [n for n in self.phase_modes if n != but]:
+            charger = next((c for c in self.chargers if c.get(CONF_NAME) == name), None)
+            driver = self.driver_factory(self.hass, charger, charger.get(CONF_CHARGER_BRAND)) if charger else None
+            if driver is None or driver.status() is None or driver.is_running():
+                continue
+            if name in self.release_tried and time.monotonic() - self.release_tried[name] < PHASE_MODE_LATE_SECONDS:
+                continue
+            self.release_tried[name] = time.monotonic()
+            state = self.stations.get(name) or {}
+            state["phases"] = None
+            await self._free_phases(name, driver, state, False, "Borne plus pilotée")
 
     def forget(self, name: str) -> None:
         """Starts again from what the planning says now (after a test of the station)."""
@@ -124,6 +169,9 @@ class ChargerControl:
         kind = charger.get(CONF_CHARGER_PHASES)
         # Its phases: three for a three-phase station (6 A = 4.2 kW), one for a single-phase one, as planned for a switchable one
         phases = 3 if kind == PHASES_TRI else 1 if kind == PHASES_MONO else int(quarter.get("carPhases") or 3)
+        # Its phases cannot be put back afterwards (its phase mode not read), so they are not changed: counted as three, the most it takes
+        if kind == PHASES_SWITCHABLE and driver.SWITCHES_PHASES and not self._switches(charger, driver):
+            phases = 3
         return name, charger, driver, quarter, state, phases
 
     def _grid_cap(self, driver: ChargerDriver, phases: int, margin_w: float) -> int | None:
@@ -208,6 +256,9 @@ class ChargerControl:
         plugged = self._watch_plugs(now)
         self.first_tick = self.first_tick or now
         await self._tick(data or {}, now, test)
+        if not test:
+            found = self._station(data or {}, now)
+            await self.release_phases(but=found[0] if found else None)
         return plugged
 
     @staticmethod
@@ -411,6 +462,8 @@ class ChargerControl:
         # they change; during a charge the driver pauses it around the switch (the car keeps the phases of its session)
         if (want and self._switches(charger, driver) and not driver.is_unplugged() and state["phases"] != phases):
             words = "monophasé" if phases == 1 else "triphasé"
+            if not test:
+                await self.remember_phases(name, driver)
             if await send(f"{phases} phase" + ("s" if phases > 1 else ""), lambda: driver.set_phases(phases),
                           f"Planning en {words}", phases=phases):
                 state["phases"] = phases
@@ -504,16 +557,23 @@ class ChargerControl:
         await self._set_current(data, quarter, driver, state, phases, low, high, now, test, send)
 
     async def _free_phases(self, name: str, driver: ChargerDriver, state: dict, test: bool, reason: str) -> None:
-        """The phases locked for a charge it drove, left again to the station once that charge is over (a charge started by
-        hand, from its app, takes its phases as before: not one only)."""
-        if state["phases"] is None or not driver.SWITCHES_PHASES:
+        """The phases changed for a charge it drove, put back exactly as they were once that charge is over (locked to one or three by
+        the member, or automatic)."""
+        mode = self.phase_modes.get(name) or (driver.phase_mode() if test else None)
+        if not driver.SWITCHES_PHASES or mode is None or (state["phases"] is None and (test or name not in self.phase_modes)):
             return
-        if await self._send(name, driver, test, "phases auto", lambda: driver.set_phases(0), reason, phases=0):
+        words, phases = {"1_phase": ("1 phase", 1), "3_phase": ("3 phases", 3)}.get(mode, ("phases auto", 0))
+        if await self._send(name, driver, test, words, lambda: driver.restore_phases(mode), f"{reason} : phases remises comme avant", phases=phases):
             state["phases"] = None
+            if not test:
+                self.put_back[name] = (mode, time.monotonic())
+                self.release_tried.pop(name, None)
+                await self._forget_phases(name)
 
-    @staticmethod
-    def _switches(charger: dict, driver: ChargerDriver) -> bool:
-        return charger.get(CONF_CHARGER_PHASES) == PHASES_SWITCHABLE and driver.SWITCHES_PHASES
+    def _switches(self, charger: dict, driver: ChargerDriver) -> bool:
+        """Whether its phases may be changed: a station that can, and whose mode of before is known."""
+        return (charger.get(CONF_CHARGER_PHASES) == PHASES_SWITCHABLE and driver.SWITCHES_PHASES
+                and (charger.get(CONF_NAME) in self.phase_modes or driver.phase_mode() is not None))
 
     def _sun_phases(self, charger: dict, driver: ChargerDriver, state: dict, available: float, low: int, now: datetime) -> int:
         """The phases of a charge on an unplanned surplus: one for a single-phase station, three for a three-phase one; for a

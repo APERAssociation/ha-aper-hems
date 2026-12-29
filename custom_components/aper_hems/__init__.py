@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -31,7 +32,7 @@ from homeassistant.util import dt as dt_util
 
 from . import consumers as consumer_math
 from . import entities as entity_share
-from . import installed, instance, network, news, proposal, propose, share, sunforecast
+from . import installed, instance, network, news, proposal, propose, sensor, share, sunforecast
 from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, MissingCar, PlugAlert, missing_car_actions, missing_car_message,
                        parse_car_action, auto_message, car_level, charge_actions, charged_message, day_words,
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
@@ -48,18 +49,18 @@ from .const import (
     BACKFILL_MAX_RETRIES,
     CONF_API_KEY,
     CONF_GRID_MAX_KW,
-    CONF_PLANNING_ENTITY,
-    DEFAULT_PLANNING_ENTITY,
+    CONF_SHARE_DEVICES,
+    DEVICES_SHARE_DEFAULTS,
+    FORMER_PLANNING_ENTITY,
+    PLATFORMS,
     CONF_CONTROL_MODE_ENTITY,
     CONF_CONTROL_CHARGE_GRID,
     CONF_CONTROL_GRID_ONLY,
     CONF_CONTROL_AUTO,
     CONF_CONTROL_TEST,
     CONTROL_DEFAULTS,
-    CONTROL_COMMANDS_ENTITY,
     CONTROL_MAX_PLANNING_AGE_MINUTES,
     PILOTE_ACTIONS,
-    CHARGER_COMMANDS_ENTITY,
     CHARGERS_CONTROL_DEFAULTS,
     CONF_CHARGERS_CONTROL,
     CONF_CHARGERS_CONTROL_TEST,
@@ -81,7 +82,6 @@ from .const import (
     PANELS_LEARN_MINUTES,
     PANELS_READ_MINUTES,
     PRODUCTION_API_URL,
-    SOLAR_FORECAST_SENSOR,
     PROPOSAL_CHECK_MINUTES,
     NEWS_API_URL,
     NEWS_CHECK_MINUTES,
@@ -443,6 +443,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                                                title=instance.TITLE_SECONDARY if entry.title == instance.TITLE else entry.title)
     options = instance.options_of(dict(entry.options), secondary)
     await share.restore(hass, entry)
+    # Its sensors, none for a second installation. The name chosen for the one of the planning before 1.27, a free text, is only its
+    # first entity id: Home Assistant keeps it from then on, and never gives it the one of another integration
+    former = str(entry.options.get(FORMER_PLANNING_ENTITY) or "")
+    sensors = {} if secondary else sensor.create(entry, former if re.fullmatch(r"sensor\.[a-z0-9_]+", former) else None)
+    share.own(hass, entry)["sensors"] = sensors
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if FORMER_PLANNING_ENTITY in entry.options:
+        hass.config_entries.async_update_entry(entry, options={k: v for k, v in entry.options.items() if k != FORMER_PLANNING_ENTITY})
     production_entity = entry.data.get(CONF_PRODUCTION_ENTITY, "")
     grid_entity = entry.data[CONF_GRID_ENTITY]
     grid_import_positive = entry.data.get(CONF_GRID_IMPORT_POSITIVE, True)
@@ -596,15 +604,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             report = _forecast_report()
             if report and not secondary:
                 used = report[report["source"]]
-                hass.states.async_set(SOLAR_FORECAST_SENSOR, used[0], {
-                    "friendly_name": "Prévision solaire APER HEMS (aujourd'hui)",
-                    "icon": "mdi:solar-power-variant",
-                    "unit_of_measurement": "kWh",
+                sensors[sensor.FORECAST].show(used[0], {
                     "tomorrow_kwh": used[1],
                     "source": "Capteurs choisis dans le plugin" if report["source"] == "sensors" else "Panneaux dessinés dans le Cockpit",
                     "aper_kwh": report["aper"],
                     "sensors_kwh": report["sensors"],
-                    "attribution": "Weather data by Open-Meteo.com",
                 })
         except asyncio.CancelledError:
             raise
@@ -1197,7 +1201,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             "endSoc": battery.get("end_soc", BATTERY_DEFAULTS["end_soc"]),
         } for battery in entry.options.get(CONF_BATTERIES, [])]
         return {"cars": cars, "chargers": chargers, "batteries": batteries, "gridMaxKw": entry.options.get(CONF_GRID_MAX_KW),
-                "forecast": _forecast_report(), "network": found_network["addresses"], **_installed()}
+                "forecast": _forecast_report(), **({"network": found_network["addresses"], **_installed()} if share_devices else {})}
 
     def _installed() -> dict:
         """What is already installed, among the devices of "Mes appareils" (installed.py: nothing else leaves the home)."""
@@ -1214,6 +1218,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             _LOGGER.debug("Installed integrations not read", exc_info=True)
             return {}
 
+    # What is installed and the addresses of the devices leave the home only when the member ticked it ("Mes appareils" of the options)
+    share_devices = bool(options.get(CONF_SHARE_DEVICES, DEVICES_SHARE_DEFAULTS[CONF_SHARE_DEVICES]))
     # The addresses of the devices of "Mes appareils" (network.py); None until read once
     found_network: dict = {"addresses": None}
 
@@ -1221,9 +1227,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         """From what Home Assistant already knows of the network: each source may be missing, the others are then enough."""
         hosts, heard = [], []
         try:
-            from homeassistant.components.dhcp.helpers import async_get_address_data_internal  # noqa: PLC0415
+            from homeassistant.components.dhcp import async_discovered_service_info  # noqa: PLC0415
 
-            hosts = [(d.get("ip"), d.get("hostname"), mac) for mac, d in async_get_address_data_internal(hass).items()]
+            hosts = [(d.ip, d.hostname, d.macaddress) for d in async_discovered_service_info(hass)]
         except Exception:  # noqa: BLE001 - not loaded, or changed by a version of Home Assistant
             _LOGGER.debug("Network: no list of the hosts", exc_info=True)
         try:
@@ -1264,7 +1270,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         devices["dirty"] = False
         devices["last_sent"] = now
         try:
-            if found_network["addresses"] is None or now - devices.get("network", 0.0) >= DEVICES_HEARTBEAT_SECONDS:
+            if share_devices and (found_network["addresses"] is None or now - devices.get("network", 0.0) >= DEVICES_HEARTBEAT_SECONDS):
                 devices["network"] = now
                 await _read_network()
             async with session.post(
@@ -1294,14 +1300,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         entry.async_on_unload(async_track_state_change_event(hass, device_entities, _devices_changed))
     entry.async_on_unload(async_track_time_interval(hass, _devices_tick, timedelta(seconds=DEVICES_MIN_SECONDS)))
 
-    # The planning of the HEMS: fetched every 5 minutes, written every minute into the sensor chosen (its state: where the home
-    # takes its energy in the current quarter of an hour) and into the same name ending in "_car" (what the car does)
-    planning_entity = options.get(CONF_PLANNING_ENTITY, DEFAULT_PLANNING_ENTITY)
+    # The planning of the HEMS: fetched every quarter of an hour, shown every minute in its sensors (sensor.py): where the home takes its
+    # energy in the current quarter of an hour, and what the car does
     planning = {"data": None, "quarter": None, "busy": False, "received": None}
 
     def _planning_write() -> None:
         data = planning["data"]
-        if not data or not planning_entity:
+        if not data or secondary:
             return
         now = dt_util.utcnow()
         quarters = []
@@ -1327,9 +1332,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             "price": current.get("price"),
             "generated_at": data.get("generatedAt"),
         }
-        hass.states.async_set(planning_entity, current["source"], {
-            "friendly_name": "Planning APER HEMS",
-            "icon": "mdi:calendar-clock",
+        sensors[sensor.PLANNING].show(current["source"], {
             "label": current.get("sourceLabel"),
             "next_change": local(next_source),
             **common,
@@ -1341,16 +1344,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             } for start, q in coming[:96]],
         })
         # As sensor.action_energie_actuelle of the Pilote project: Charging, Discharging, Consommation sur le Grid
-        hass.states.async_set(f"{planning_entity}_action", PILOTE_ACTIONS.get(current["source"], "none"), {
-            "friendly_name": "Planning APER HEMS (action)",
-            "icon": "mdi:battery-clock",
+        sensors[sensor.ACTION].show(PILOTE_ACTIONS.get(current["source"], "none"), {
             "source": current["source"],
             "next_change": local(next_source),
             "generated_at": data.get("generatedAt"),
         })
-        hass.states.async_set(f"{planning_entity}_car", current["car"], {
-            "friendly_name": "Planning APER HEMS (voiture)",
-            "icon": "mdi:car-electric",
+        sensors[sensor.CAR].show(current["car"], {
             "label": current.get("carLabel"),
             "current_a": current.get("carCurrentA", 0),
             "phases": current.get("carPhases", 0),
@@ -1367,7 +1366,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         })
 
     # The log of the HEMS: each command (stations, battery) with its reason and the live figures of that moment, sent to the
-    # site every minute (kept 5 days there, for the admins: to understand its decisions)
+    # site every minute (kept a year there, for the admins: to understand its decisions)
     hems_logs: list[dict] = []
     hems_logs_state = {"busy": False}
 
@@ -1473,9 +1472,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                 return
         _hems_log("battery", option, reason, control_entity, test, source=source, planned=planned,
                   advanceKwh=round(advance, 2) if advance is not None else None)
-        hass.states.async_set(CONTROL_COMMANDS_ENTITY, option, {
-            "friendly_name": "Commandes APER HEMS",
-            "icon": "mdi:battery-sync",
+        sensors[sensor.COMMANDS].show(option, {
             "entity": control_entity,
             "source": source,
             "reason": reason,
@@ -1490,9 +1487,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     def _charger_log(name: str, command: str, reason: str, test: bool, **extra) -> None:
         _hems_log("ev", command, reason, name, test, status=extra.get("status"), currentA=extra.get("current_a"),
                   phases=extra.get("phases"), surplusW=extra.get("surplus_w"))
-        hass.states.async_set(CHARGER_COMMANDS_ENTITY, command, {
-            "friendly_name": "Commandes APER HEMS (borne)",
-            "icon": "mdi:ev-station",
+        sensors[sensor.CHARGER_COMMANDS].show(command, {
             "charger": name,
             "reason": reason,
             "test": test,
@@ -1523,10 +1518,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             _hems_log("ev", "Pas pilotée", reason, name)
             persistent_notification.async_create(hass, reason, f"APER HEMS · {name}", f"{DOMAIN}_car_command_{name}")
 
+    # The phase mode each station had before the first change, kept across a restart until it is put back
+    phases_store = share.own_store(hass, entry, "phases")
+
+    async def _keep_phases(modes: dict[str, str]) -> None:
+        await phases_store.async_save(dict(modes))
+
     grid_max_kw = entry.options.get(CONF_GRID_MAX_KW)
     charger_control = ChargerControl(
         hass, [c for c in entry.options.get(CONF_CHARGERS, []) if c.get(CONF_NAME) not in car_driven], _live_values, lambda: _read_power_w(production_entity),
-        _charger_log, _LOGGER.warning, grid_max_w=float(grid_max_kw) * 1000 if grid_max_kw else None)
+        _charger_log, _LOGGER.warning, grid_max_w=float(grid_max_kw) * 1000 if grid_max_kw else None,
+        phase_modes=await phases_store.async_load(), keep_phase_modes=_keep_phases)
     protect = {"last": 0.0, "busy": False}
 
     async def _protect() -> None:
@@ -1555,6 +1557,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         if not chargers_control[CONF_CHARGERS_CONTROL] or testing["on"]:
             # Not driven: only a car plugged in seen, for the alert of its next charge
             plugged = charger_control.watch_plugs(now)
+            # The control turned off since: the phases it changed are put back
+            if not testing["on"]:
+                await charger_control.release_phases()
         else:
             plugged = await charger_control.tick(planning["data"], now, bool(chargers_control[CONF_CHARGERS_CONTROL_TEST]))
         if plugged:
@@ -1634,14 +1639,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             _alert_soon(now)
         else:
             _alert_log("Alerte : borne branchée", "en attente d'une voiture qui passe à « on » (une heure au plus)")
-        async_call_later(hass, PLUG_PLANNING_SECONDS, _planning_tick)
+        _planning_soon()
 
     def _alert_soon(now) -> None:
         """The alert of the next charge sent once the planning asked again knows the car."""
         planning["quarter"] = None
         announce["since"] = now
         announce["note"] = None
-        async_call_later(hass, PLUG_PLANNING_SECONDS, _planning_tick)
+        _planning_soon()
+
+    # The timers still waiting, cancelled when the plugin is unloaded: the settings of before must not command anything any more
+    waiting_timers: set = set()
+    unloaded = {"on": False}
+
+    @callback
+    def _planning_soon() -> None:
+        async def _due(now) -> None:
+            waiting_timers.discard(cancel)
+            await _planning_tick(now)
+
+        cancel = async_call_later(hass, PLUG_PLANNING_SECONDS, _due)
+        waiting_timers.add(cancel)
+
+    @callback
+    def _stop_timers() -> None:
+        unloaded["on"] = True
+        while waiting_timers:
+            waiting_timers.pop()()
+
+    entry.async_on_unload(_stop_timers)
 
     plug_alert = PlugAlert()
 
@@ -1917,13 +1943,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         low = int(charger.get(CONF_CHARGER_MIN_CURRENT, DEFAULT_MIN_CURRENT))
         high = min(int(charger.get(CONF_CHARGER_MAX_CURRENT, DEFAULT_MAX_CURRENT)), low + 4)
         phases = 1 if charger.get(CONF_CHARGER_PHASES) == PHASES_MONO else 3
+        switchable = charger.get(CONF_CHARGER_PHASES) == PHASES_SWITCHABLE and driver.SWITCHES_PHASES
         try:
-            # A station that switches between one and three phases: tested on both
+            # A station that switches between one and three phases: tested on both, when its phase mode can be put back afterwards
+            if switchable:
+                await charger_control.remember_phases(name, driver)
             steps = await run_check(hass, driver, name, low, high, phases,
                                     lambda: _read_power_w(charger.get(CONF_CHARGER_POWER_ENTITY)),
-                                    switchable=charger.get(CONF_CHARGER_PHASES) == PHASES_SWITCHABLE)
+                                    switchable=switchable, phase_mode=charger_control.phase_modes.get(name))
         finally:
             testing["on"] = False
+            await charger_control.release_phases()
             # The control starts again from what the planning says now
             charger_control.forget(name)
         passed = all(ok is not False for ok, _ in steps)
@@ -1937,7 +1967,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
         entry.async_on_unload(lambda: hass.services.async_remove(DOMAIN, "test_charger"))
 
     async def _planning_tick(_now=None):
-        if not planning_entity and not control_entity and not chargers_control[CONF_CHARGERS_CONTROL]:
+        if secondary or unloaded["on"]:
             return
         # A new planning at the start of each quarter of an hour, from the conditions of that moment (the level of the battery,
         # the sun, the house), then kept until the next one: the battery does not change its mind within a quarter of an hour;
@@ -1972,6 +2002,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                 _LOGGER.debug("Planning not received: %s", type(err).__name__)
             finally:
                 planning["busy"] = False
+        # Unloaded while the planning was asked for: nothing is commanded with the settings of before
+        if unloaded["on"]:
+            return
         _planning_write()
         await _announce()
         # The stations first: what the battery does follows a charge on the sun
@@ -2038,6 +2071,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> bool:
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return True
 

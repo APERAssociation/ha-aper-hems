@@ -11,9 +11,10 @@
       },
       "show": {
         "title": "Install with the API key only",
-        "description": "Nothing is measured or controlled yet. Then, on the integration: Configure › Show my entities to APER.",
+        "description": "Nothing is measured or controlled yet. Then, on the integration: Configure › Show my entities to APER.\n\nOptional: if you tick the box, the plugin sends to aper-association.ch the names of the energy integrations installed and the address of these devices in your network, to help you connect them. You can change your mind in Configure › My devices.",
         "data": {
-          "api_key": "API key"
+          "api_key": "API key",
+          "share_devices": "Send my energy integrations and the address of these devices"
         },
         "data_description": {
           "api_key": "Your personal API key, provided by APER"
@@ -111,7 +112,7 @@
           "cars": "Electric cars",
           "solar_fields": "Solar fields (forecast)",
           "batteries": "Solar batteries",
-          "planning": "HEMS planning",
+          "devices": "My devices",
           "control": "Battery control",
           "chargers_control": "Charging station control",
           "show_entities": "Show my entities to APER",
@@ -356,16 +357,16 @@
           "grid_max_kw": "Highest power"
         }
       },
-      "planning": {
-        "title": "HEMS planning",
-        "description": "The sensor where the plugin writes the planning of the HEMS, read from the site every 5 minutes. Its state: where the home takes its energy in the current quarter of an hour (charge_grid, grid_only, solar, discharge, none); a second sensor with the same name ending in \"_car\": what the car does (charge, wait, none). Today's and tomorrow's planning is in the \"planning\" attribute. Leave empty not to receive it.",
+      "devices": {
+        "title": "My devices",
+        "description": "To help you connect your devices, the page \"Mes appareils\" of your Cockpit can recognise what is already installed and write the address of your devices for you.\n\nIf you tick this box, the plugin sends to aper-association.ch: the names of the energy integrations installed here and whether they work, and the address in your network (for example 192.168.1.42) of the energy devices it recognises. Nothing about your phones, computers or cameras. Without this box, none of it is sent.",
         "data": {
-          "planning_entity": "Planning sensor"
+          "share_devices": "Send my energy integrations and the address of these devices"
         }
       },
       "control": {
         "title": "Battery control",
-        "description": "At each quarter of an hour, the plugin sets the mode entity to the option that matches the planning of the HEMS: your automation then sets the setpoints. Planning too old (over 30 min): back to self-consumption. In test mode nothing is changed: what would have been sent is written into sensor.aper_hems_commandes. Clear the mode entity to stop the control.",
+        "description": "At each quarter of an hour, the plugin sets the mode entity to the option that matches the planning of the HEMS: your automation then sets the setpoints. Planning too old (over 30 min): back to self-consumption. In test mode nothing is changed: what would have been sent is written into the \"Battery commands\" sensor. Clear the mode entity to stop the control.",
         "data": {
           "control_mode_entity": "Battery mode entity",
           "control_charge_grid": "Option for \"Charge Bat\" (charge from the grid)",
@@ -376,7 +377,7 @@
       },
       "chargers_control": {
         "title": "Charging station control",
-        "description": "The plugin drives the station the HEMS planning charges the car on, with the driver of its brand (Wallbox for now): it starts the charge when the planning says so (Wallbox: only when the status of the station is Preparing or Finishing, waited for otherwise) and stops it otherwise, only when the planning changes its mind (a manual change holds until then). Every minute, the current: in \"Solaire d'abord\", on the solar surplus down to the lowest current of the station; otherwise, or without sun for 10 minutes, at the highest. Planning too old (over 30 min): nothing is changed. In test mode nothing is sent: what would be is written into sensor.aper_hems_commandes_borne.",
+        "description": "The plugin drives the station the HEMS planning charges the car on. Brands driven: Wallbox and Easee.\n\nIt starts the charge when the planning says so or when there is enough sun, and sets the current every minute, within the limit of your grid connection. A charge your settings do not want is stopped, every minute, even when started by hand: to charge anyway, choose \"Tout de suite\" in the Cockpit.\n\nAn Easee that switches between one and three phases changes them when needed, then gets its former mode back. Planning too old (over 30 min): nothing is changed. In test mode nothing is sent: what would be is written into the \"Charging station commands\" sensor.",
         "data": {
           "chargers_control": "Drive the charging stations",
           "chargers_control_test": "Test mode (sends nothing)",
@@ -451,11 +452,11 @@
       "car_entity": "This commands the car, not the charging station: the HEMS never drives the car. Choose the entity of the station itself.",
       "current_range": "The maximum current must be at least the minimum current.",
       "soc_range": "The highest level must be above the lowest",
-      "planning_entity": "A sensor, for example sensor.aper_hems_planning (lower case letters, digits and _).",
       "share_not_agreed": "Tick the box to show them, or close this window.",
       "proposal_nothing": "Tick at least one screen, or choose to refuse the proposal.",
       "limits_not_agreed": "Confirm the limits, or close this window.",
-      "undo_not_agreed": "Tick the box to go back, or close this window."
+      "undo_not_agreed": "Tick the box to go back, or close this window.",
+      "not_a_forecast": "This sensor does not hold the forecast of the whole day. Choose the energy of the day, for example “…_energy_production_today” or “…_energy_production_tomorrow”."
     },
     "abort": {
       "share_started": "Your entities are shown to APER until {until}. Tell APER: it prepares your instructions.",
@@ -467,6 +468,28 @@
       "proposal_charging": "A charge is in progress. Nothing is changed: try again when it is over.",
       "proposal_applied": "The configuration is applied. Check the live values in your Cockpit. To cancel it: Configure › Go back to the previous configuration.",
       "proposal_undone": "The previous configuration is back."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "planning": {
+        "name": "Planning"
+      },
+      "action": {
+        "name": "Battery action"
+      },
+      "car": {
+        "name": "Car action"
+      },
+      "commands": {
+        "name": "Battery commands"
+      },
+      "charger_commands": {
+        "name": "Charging station commands"
+      },
+      "solar_forecast": {
+        "name": "Solar forecast"
+      }
     }
   },
   "services": {

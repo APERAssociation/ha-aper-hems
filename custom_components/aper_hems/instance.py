@@ -9,7 +9,7 @@ TITLE_SECONDARY = "APER HEMS (test)"
 # The screens a secondary installation does not have: it neither writes a planning nor drives anything
 # The page of the plugin in Home Assistant, opened by a touch on the link of a notification
 PAGE = "/config/integrations/integration/aper_hems"
-MAIN_ONLY_MENUS = ("planning", "control", "chargers_control")
+MAIN_ONLY_MENUS = ("control", "chargers_control")
 
 
 def is_secondary(entry_id: str, entries: list[tuple[str, dict]]) -> bool:
@@ -33,7 +33,7 @@ def options_of(options: dict, secondary: bool) -> dict:
     nothing."""
     if not secondary:
         return dict(options)
-    return {**{k: v for k, v in options.items() if k != "control_mode_entity"}, "planning_entity": "", "control_test": True,
+    return {**{k: v for k, v in options.items() if k != "control_mode_entity"}, "control_test": True,
             "chargers_control": False, "chargers_control_test": True, "chargers_notify": False}
 
 

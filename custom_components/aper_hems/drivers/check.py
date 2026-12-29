@@ -3,8 +3,8 @@ step with the driver of its brand, each step checked on its entities, and the re
 
 The car must be plugged in and not charging. Steps: the entities, the status, 6 A, start, a higher current, back to the
 lowest, stop, and its current put back as it was. A station that switches between one and three phases (Mono/Tri, a driver
-that can) starts on one phase, then is switched to three while it charges (the station switches by itself), its power checked on each, and is left
-choosing its phases itself. Every step waits for the station to follow (its cloud or OCPP can take a while), and the test
+that can) starts on one phase, then is switched to three while it charges (the station switches by itself), its power checked on each, and its phase
+mode is put back as it was; when that mode cannot be read, its phases are not changed. Every step waits for the station to follow (its cloud or OCPP can take a while), and the test
 stops at the first step that fails, the charge stopped.
 """
 
@@ -35,12 +35,14 @@ POWER_HIGH_SHARE = 1.5
 
 
 async def run_check(hass: HomeAssistant, driver: ChargerDriver, name: str, low: int, high: int, phases: int,
-                    power_w, switchable: bool = False) -> list[tuple[bool | None, str]]:
+                    power_w, switchable: bool = False, phase_mode: str | None = None) -> list[tuple[bool | None, str]]:
     """Runs the test; returns its steps: (True passed, False failed, None skipped or for information, text). switchable: a
-    station that switches between one and three phases, tested on both."""
+    station that switches between one and three phases, tested on both. phase_mode: the one to put back (None: the one it has now)."""
     steps: list[tuple[bool | None, str]] = []
     started = time.monotonic()
-    switchable = switchable and driver.SWITCHES_PHASES
+    wanted = switchable and driver.SWITCHES_PHASES
+    phase_mode = (phase_mode or driver.phase_mode()) if wanted else None
+    switchable = phase_mode is not None
 
     def say(ok: bool | None, text: str) -> None:
         steps.append((ok, f"{round(time.monotonic() - started):>3} s · {text}"))
@@ -75,7 +77,10 @@ async def run_check(hass: HomeAssistant, driver: ChargerDriver, name: str, low: 
     say(True, "Entités : " + ", ".join(f"{label} {entity}" for label, entity in required))
     if power() is None:
         say(None, "Pas de capteur de puissance : la puissance ne sera pas vérifiée")
+    if wanted and not switchable:
+        say(None, "Mode de phases de la borne illisible : ses phases ne seront pas changées")
     before = driver.current_a()
+    phases_changed = restored = False
 
     def switch_text() -> str:
         return f", interrupteur {'marche' if driver.switch_on() else 'arrêt'}" if driver.switch else ""
@@ -98,10 +103,16 @@ async def run_check(hass: HomeAssistant, driver: ChargerDriver, name: str, low: 
                 await driver.stop()
             if before is not None:
                 await driver.set_current(int(before))
-            if switchable:
-                await driver.set_phases(0)
         except Exception:  # noqa: BLE001 - the report says what happened, the test must end
             pass
+        # Even when the stop or the current was refused
+        nonlocal restored
+        if phases_changed:
+            try:
+                await driver.restore_phases(phase_mode)
+                restored = True
+            except Exception:  # noqa: BLE001
+                pass
 
     async def check_power(amperes: int, on: int) -> bool:
         """The power of this current on these phases (a late sensor waited for); False when it never comes."""
@@ -123,6 +134,7 @@ async def run_check(hass: HomeAssistant, driver: ChargerDriver, name: str, low: 
     try:
         # 3. The phases, for a station that switches: one to start with
         if switchable:
+            phases_changed = True
             await driver.set_phases(1)
             say(True, "Monophasé demandé")
 
@@ -206,5 +218,9 @@ async def run_check(hass: HomeAssistant, driver: ChargerDriver, name: str, low: 
     finally:
         await stop_and_restore()
         if before is not None:
-            say(None, f"Consigne remise à {int(before)} A" + (", phases laissées au choix de la borne" if switchable else ""))
+            say(None, f"Consigne remise à {int(before)} A")
+        if phases_changed:
+            mode = {"1_phase": "monophasé", "3_phase": "triphasé"}.get(phase_mode, "automatique")
+            say(None if restored else False, f"Phases remises comme avant ({mode})" if restored
+                else f"Phases pas remises comme avant ({mode}) : remettez-les dans l'application de la borne")
     return steps

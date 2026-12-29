@@ -19,7 +19,7 @@ if "aper_hems" not in sys.modules:
 
 from aper_hems.instance import is_secondary, key, menus, new, options_of  # noqa: E402
 
-REAL = {"planning_entity": "sensor.x", "control_mode_entity": "select.mode", "control_test": False, "chargers_control": True,
+REAL = {"control_mode_entity": "select.mode", "control_test": False, "chargers_control": True,
         "chargers_control_test": False, "chargers_notify": True, "chargers": [{"name": "Garage"}], "grid_max_kw": 17.0}
 
 
@@ -44,7 +44,6 @@ class InstanceTests(unittest.TestCase):
 
     def test_a_secondary_one_writes_and_drives_nothing(self):
         options = options_of(REAL, True)
-        self.assertEqual(options["planning_entity"], "")
         self.assertNotIn("control_mode_entity", options)
         self.assertFalse(options["chargers_control"])
         self.assertTrue(options["chargers_control_test"])
@@ -53,14 +52,14 @@ class InstanceTests(unittest.TestCase):
         self.assertEqual(options["chargers"], REAL["chargers"])
 
     def test_a_secondary_one_without_options_writes_nothing_either(self):
-        self.assertEqual(options_of({}, True)["planning_entity"], "")
+        self.assertFalse(options_of({}, True)["chargers_control"])
 
     def test_the_main_one_works_as_before(self):
         self.assertEqual(options_of(REAL, False), REAL)
 
     def test_a_secondary_one_has_no_screen_of_the_control(self):
-        everything = ["grid", "planning", "control", "chargers_control", "show_entities"]
-        self.assertEqual(menus(everything, True), ["grid", "show_entities"])
+        everything = ["grid", "devices", "control", "chargers_control", "show_entities"]
+        self.assertEqual(menus(everything, True), ["grid", "devices", "show_entities"])
         self.assertEqual(menus(everything, False), everything)
 
     def test_each_one_keeps_its_own_things(self):
@@ -70,9 +69,11 @@ class InstanceTests(unittest.TestCase):
 
     def test_the_plugin_reads_the_control_only_through_this(self):
         source = (PACKAGE / "__init__.py").read_text(encoding="utf-8")
-        for name in ("CONF_PLANNING_ENTITY", "CONF_CONTROL_MODE_ENTITY", "CONF_CHARGERS_CONTROL"):
+        for name in ("CONF_CONTROL_MODE_ENTITY", "CONF_CHARGERS_CONTROL"):
             self.assertNotRegex(source, rf"entry\.options\.get\({name}\b")
         self.assertNotRegex(source, r"entry\.options\.items\(\) if k in C(ONTROL|HARGERS_CONTROL)_DEFAULTS")
+        # No sensor for the others
+        self.assertIn("sensors = {} if secondary else", source)
         # The alerts of the phones, their buttons and the test of the station: the main one only
         self.assertRegex(source, r"async def _push\([^)]*\)[^:]*:\n(?:\s+\"\"\"[\s\S]*?\"\"\"\n)?\s+if secondary:\n\s+return")
         self.assertEqual(len(re.findall(r"if not secondary:\n\s+hass\.services\.async_register", source)), 1)
