@@ -114,6 +114,10 @@ class MannersTests(unittest.TestCase):
         self.assertNotIn("_internal", self.source)
         self.assertIn("async_discovered_service_info(hass)", self.source)
 
+    def test_the_devices_are_not_read_as_a_mapping(self):
+        for file in PACKAGE.rglob("*.py"):
+            self.assertNotRegex(file.read_text(encoding="utf-8"), r"\.devices(\[|\.(values|get|items|keys|get_entry)\()", file.name)
+
     def test_addresses_and_integrations_leave_only_when_ticked(self):
         const = (PACKAGE / "const.py").read_text(encoding="utf-8")
         self.assertRegex(const, r"CONF_SHARE_DEVICES: False")

@@ -1212,7 +1212,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
             brands = [d.manufacturer for e in chosen if e.device_id and (d := home.async_get(e.device_id))]
             entries = [(e.domain, str(e.state.value)) for domain in {*installed.INTEGRATIONS, *used}
                        for e in hass.config_entries.async_entries(domain) if e.disabled_by is None and e.source != "ignore"]
-            texts = [t for d in home.devices.values() for t in (d.manufacturer, d.model, d.name)]
+            # Walked through, never used as a mapping (deprecated); the versions of Home Assistant before gave the ids, not the devices
+            known = [home.async_get(d) if isinstance(d, str) else d for d in home.devices]
+            texts = [t for d in known if d is not None for t in (d.manufacturer, d.model, d.name)]
             return {"integrations": installed.integrations(entries, used), "makers": installed.makers(texts, brands)}
         except Exception:  # noqa: BLE001 - never stops the cars and the stations from being sent
             _LOGGER.debug("Installed integrations not read", exc_info=True)
