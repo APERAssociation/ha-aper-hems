@@ -127,6 +127,19 @@ class MannersTests(unittest.TestCase):
         self.assertEqual(self.source.count("_read_network()"), 2)
         self.assertNotIn("share_devices", (PACKAGE / "proposal.py").read_text(encoding="utf-8"))
 
+    def test_a_second_installation_does_not_watch_the_stations(self):
+        self.assertIn("if plug_entities and not secondary:\n        entry.async_on_unload(async_track_state_change_event(hass, plug_entities, _plug_changed))", self.source)
+        self.assertIn("if car_status and not secondary:\n", self.source)
+        # Its minute stops before anything that uses the sensors
+        self.assertIn("async def _planning_tick(_now=None):\n        if secondary or unloaded", self.source)
+
+    def test_everything_kept_is_removed_with_the_plugin(self):
+        removed = self.source[self.source.index("async def async_remove_entry("):]
+        for file in PACKAGE.rglob("*.py"):
+            for name in re.findall(r'own_store\(hass, entry, "(\w+)"\)', file.read_text(encoding="utf-8")):
+                where = {"share": "share.forget(hass, entry)", "proposal": "propose.forget(hass, entry)"}.get(name, f'own_store(hass, entry, "{name}")')
+                self.assertIn(where, removed, name)
+
     def test_every_timer_is_cancelled_when_unloaded(self):
         self.assertEqual(len(re.findall(r"async_call_later\(", self.source)), 1)
         self.assertIn("entry.async_on_unload(_stop_timers)", self.source)

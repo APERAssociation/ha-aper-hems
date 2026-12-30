@@ -21,6 +21,9 @@ NOTIFICATION = "aper_hems_share"
 
 def secondary(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Whether another installation is the main one of this home (instance.py)."""
+    # Marked: known even once Home Assistant has taken it off its list (being removed)
+    if entry.data.get(instance.SECONDARY):
+        return True
     # The oldest first (Home Assistant keeps them in the order they were added)
     return instance.is_secondary(entry.entry_id, [(e.entry_id, dict(e.data)) for e in hass.config_entries.async_entries(DOMAIN)])
 

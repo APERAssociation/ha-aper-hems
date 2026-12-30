@@ -81,7 +81,7 @@ Les autres marques peuvent être mesurées, mais ne sont pas pilotées. Quand le
 - la recharge démarre quand le planning le dit, ou quand le surplus solaire suffit ;
 - **une recharge que vos réglages ne veulent pas est arrêtée, à nouveau chaque minute, même si elle a été lancée à la main.** Pour charger quand même, choisissez « Tout de suite » dans le Cockpit ;
 - le courant est réglé chaque minute, et baissé aussitôt si la maison approche de la limite de votre raccordement ;
-- les phases d'une Easee peuvent changer pendant une recharge pilotée. Son mode d'avant est noté, puis remis exactement. S'il est illisible, ses phases ne sont jamais changées.
+- les phases d'une Easee peuvent changer pendant une recharge pilotée. Son mode d'avant est noté, puis remis exactement. S'il est illisible, ses phases ne sont jamais changées. Il est remis aussi quand le plugin est supprimé pendant une recharge.
 
 ### Tester la borne
 

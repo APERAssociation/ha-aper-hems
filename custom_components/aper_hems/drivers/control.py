@@ -15,6 +15,7 @@ Kept apart from Home Assistant (everything it reads comes in) so that it can be 
 
 from __future__ import annotations
 
+import asyncio
 import math
 import time
 from collections.abc import Callable
@@ -66,6 +67,33 @@ def parse_time(value: str | None) -> datetime | None:
 
 # How long a station may show its former phase mode after a change (seconds)
 PHASE_MODE_LATE_SECONDS = 600
+# The plugin removed: how long a command in progress is waited for, and the answer of a station (seconds)
+REMOVE_WAIT_SECONDS = 30
+
+
+async def forget_phases(hass, chargers: list[dict], store, driving: set, warn: Callable,
+                        driver_factory: Callable[..., ChargerDriver | None] = driver_for) -> dict[str, str]:
+    """The plugin is removed: each station whose phases were changed gets its mode of before back, and nothing is kept. Even while
+    it charges: that charge keeps its phases until it ends. driving: the commands in progress, waited for (one could change the
+    phases again). Returns the stations that could not be put back, with their mode."""
+    for _ in range(REMOVE_WAIT_SECONDS * 2):
+        if not driving:
+            break
+        await asyncio.sleep(0.5)
+    left = {}
+    for name, mode in (await store.async_load() or {}).items():
+        charger = next((c for c in chargers if c.get(CONF_NAME) == name), None)
+        driver = driver_factory(hass, charger, charger.get(CONF_CHARGER_BRAND)) if charger else None
+        try:
+            if driver is None or not driver.SWITCHES_PHASES:
+                raise LookupError("no driver any more")
+            async with asyncio.timeout(REMOVE_WAIT_SECONDS):
+                await driver.restore_phases(mode)
+        except Exception as err:  # noqa: BLE001 - whatever its integration answers, the plugin is removed
+            warn(f"{name}: phase mode {mode} not put back ({type(err).__name__}: {err})")
+            left[name] = mode
+    await store.async_remove()
+    return left
 
 
 class ChargerControl:
@@ -326,7 +354,8 @@ class ChargerControl:
                 continue
             unplugged = driver.is_unplugged()
             plug = self.plugs.setdefault(name, {"unplugged": None, "plugged_at": None})
-            if plug["unplugged"] is not None and plug["unplugged"] != unplugged:
+            before, plug["unplugged"] = plug["unplugged"], unplugged
+            if before is not None and before != unplugged:
                 state = self.stations.get(name)
                 if state is not None:
                     if unplugged and state["blocked"]:
@@ -340,7 +369,6 @@ class ChargerControl:
                     self.log(name, "branchée", "Voiture branchée : planning redemandé", False, status=driver.status())
                 else:
                     plug["plugged_at"] = None
-            plug["unplugged"] = unplugged
         return plugged
 
     async def _tick(self, data: dict, now: datetime, test: bool) -> None:

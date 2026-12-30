@@ -25,7 +25,7 @@ from aper_hems.drivers import EaseeDriver, WallboxDriver, driver_for  # noqa: E4
 # No waiting in the tests: the pause around a change of phases is instant
 EaseeDriver.PHASE_PAUSE_SECONDS = EaseeDriver.PHASE_SWITCH_SECONDS = EaseeDriver.PHASE_RESUME_SECONDS = 0
 from aper_hems.drivers import check  # noqa: E402
-from aper_hems.drivers.control import ChargerControl  # noqa: E402
+from aper_hems.drivers.control import ChargerControl, forget_phases  # noqa: E402
 
 SWITCH = "switch.charger_charge_control"
 CURRENT = "number.charger_maximum_current"
@@ -786,6 +786,21 @@ class PlugInTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("pause", h.station.sent())
 
 
+class PlugLogTests(unittest.TestCase):
+    def test_an_error_while_a_plug_in_is_told_does_not_come_back(self):
+        h = Harness(FakeWallbox(status="Available"))
+        h.control.watch_plugs(NOW)
+
+        def fail(*args, **kwargs):
+            raise KeyError("charger_commands")
+
+        h.control.log = fail
+        h.station.status = "Preparing"
+        with self.assertRaises(KeyError):
+            h.control.watch_plugs(NOW)
+        self.assertFalse(h.control.watch_plugs(NOW))
+
+
 class UnplannedSunTests(unittest.IsolatedAsyncioTestCase):
     """"Solaire d'abord" or "Plein au bon prix", whatever the planning says: the surplus seen live is charged."""
 
@@ -1142,6 +1157,74 @@ class SunFloorTests(unittest.IsolatedAsyncioTestCase):
         for minute in range(6):
             await h.tick(data, minutes=minute)
         self.assertEqual(h.station.sent(), [])
+
+
+class FakeStore:
+    """The storage of Home Assistant for the phase modes."""
+
+    def __init__(self, data):
+        self.data, self.removed = data, False
+
+    async def async_load(self):
+        return self.data
+
+    async def async_remove(self):
+        self.data, self.removed = None, True
+
+
+class RemovedTests(unittest.IsolatedAsyncioTestCase):
+    """The plugin removed while the phases of a station are changed."""
+
+    CHARGER = {**EASEE, "phases": "mono_tri"}
+
+    async def remove(self, station, store, chargers=None, driving=()):
+        self.warned = []
+        return await forget_phases(station, [self.CHARGER] if chargers is None else chargers, store,
+                                   driving if isinstance(driving, set) else set(driving), self.warned.append, easee_factory)
+
+    async def test_during_a_driven_charge_the_mode_of_before_is_put_back(self):
+        kept = {}
+
+        async def keep(modes):
+            kept.clear()
+            kept.update(modes)
+
+        h = Harness(FakeEasee(status="awaiting_start", current=6, phase_mode="3_phase"), charger=self.CHARGER)
+        h.control.keep_phase_modes = keep
+        await h.tick(planning("charge", charger="Easee", phases=1))
+        self.assertEqual((h.station.phase_mode, h.station.status, kept), ("1_phase", "charging", {"Easee": "3_phase"}))
+        store = FakeStore(dict(kept))
+        self.assertEqual(await self.remove(h.station, store), {})
+        # The charge goes on, not paused, and nothing is left for a later installation
+        self.assertEqual((h.station.phase_mode, h.station.status, h.station.sent()[-1]), ("3_phase", "charging", "3_phase"))
+        self.assertTrue(store.removed)
+
+    async def test_nothing_is_sent_when_no_phase_was_changed(self):
+        station, store = FakeEasee(phase_mode="1_phase"), FakeStore(None)
+        self.assertEqual(await self.remove(station, store), {})
+        self.assertEqual((station.calls, store.removed), ([], True))
+
+    async def test_a_station_that_cannot_be_put_back_is_told(self):
+        station = FakeEasee(phase_mode="1_phase")
+
+        async def refuse(*args, **kwargs):
+            raise RuntimeError("offline")
+
+        station.async_call = refuse
+        store = FakeStore({"Easee": "3_phase", "Former": "auto_phase"})
+        self.assertEqual(await self.remove(station, store), {"Easee": "3_phase", "Former": "auto_phase"})
+        self.assertEqual((len(self.warned), store.removed), (2, True))
+
+    async def test_a_command_in_progress_is_waited_for(self):
+        station, store, driving = FakeEasee(phase_mode="auto_phase"), FakeStore({"Easee": "3_phase"}), {"tick"}
+
+        async def finish():
+            await asyncio.sleep(0.1)
+            station.phase_mode = "1_phase"
+            driving.clear()
+
+        await asyncio.gather(self.remove(station, store, driving=driving), finish())
+        self.assertEqual(station.phase_mode, "3_phase")
 
 
 class GridLimitTests(unittest.IsolatedAsyncioTestCase):

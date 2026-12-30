@@ -38,7 +38,7 @@ from .announce import (DEPARTURE_ACTION, MODE_ACTION, MODES, PRICE_ACTION, Missi
                        next_charge_message, parse_departure, parse_price, price_words, refused_message, says_plugged)
 from . import drivers
 from .drivers.check import run_check
-from .drivers.control import ChargerControl
+from .drivers.control import ChargerControl, forget_phases
 from .const import (
     SOLAR_FORECAST_ATTRIBUTE,
     SOLAR_FORECAST_KEEP_HOURS,
@@ -1554,7 +1554,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
     if grid_max_kw and grid_entity:
         entry.async_on_unload(async_track_state_change_event(hass, [grid_entity], _grid_changed))
 
+    # The commands in progress, waited for when the plugin is removed
+    driving = share.own(hass, entry).setdefault("driving", set())
+
     async def _drive_chargers() -> None:
+        mine = object()
+        driving.add(mine)
+        try:
+            await _drive()
+        finally:
+            driving.discard(mine)
+
+    async def _drive() -> None:
         now = dt_util.utcnow()
         if not chargers_control[CONF_CHARGERS_CONTROL] or testing["on"]:
             # Not driven: only a car plugged in seen, for the alert of its next charge
@@ -1688,7 +1699,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
 
     plug_entities = sorted({c.get(CONF_CHARGER_PLUGGED_ENTITY) for c in entry.options.get(CONF_CHARGERS, [])
                             if c.get(CONF_CHARGER_PLUGGED_ENTITY)})
-    if plug_entities:
+    # Not for a second installation: it drives nothing, has no sensors and sends no alert
+    if plug_entities and not secondary:
         entry.async_on_unload(async_track_state_change_event(hass, plug_entities, _plug_changed))
 
     # The status entity of each car (name → entity): the car that says it is plugged in is the one on the station
@@ -1727,7 +1739,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> 
                    else "borne branchée il y a plus d'une heure ou pas vue")
             _alert_log("Alerte : voiture branchée", f"{name} passe à « {new.state} », pas d'alerte : {why}")
 
-    if car_status:
+    if car_status and not secondary:
         entry.async_on_unload(async_track_state_change_event(hass, sorted(set(car_status.values())), _car_changed))
 
     # The alert of the next charge, sent once the planning knows the car just plugged in (asked for after it: received
@@ -2080,6 +2092,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) ->
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: AperHemsConfigEntry) -> None:
+    # First: the phases changed for a charge, put back as they were, then their store removed
+    left = await forget_phases(hass, entry.options.get(CONF_CHARGERS, []), share.own_store(hass, entry, "phases"),
+                               share.own(hass, entry).get("driving", set()), _LOGGER.warning)
+    if left:
+        words = {"1_phase": "verrouillée sur 1 phase", "3_phase": "verrouillée sur 3 phases"}
+        persistent_notification.async_create(
+            hass, "Avant le HEMS, le réglage des phases était : " + ", ".join(f"{n}, {words.get(m, 'automatique')}" for n, m in left.items())
+            + ". Il n'a pas pu être remis : remettez-le dans l'application de la borne.", "APER HEMS supprimé", f"{DOMAIN}_phases")
+    await share.own_store(hass, entry, "panels").async_remove()
+    await share.own_store(hass, entry, "news").async_remove()
     await share.forget(hass, entry)
     await propose.forget(hass, entry)
     hass.data.get(DOMAIN, {}).pop(f"own_{entry.entry_id}", None)
