@@ -24,11 +24,13 @@ Home Assistant, jusqu'à 45 jours en arrière.
 
 ### Avec le Marketplace de Home Assistant (2026.11 et plus récent ; il remplace HACS)
 
-1. **Paramètres → Marketplace → Ajouter à partir d'un lien** (*Add from link*), collez
-   `https://github.com/APERAssociation/ha-aper-hems`, puis **Ajouter**. Une connexion à un compte GitHub (gratuit) peut être demandée.
+1. **Paramètres → Marketplace → Parcourir**, cherchez `APER HEMS`.
 2. Ouvrez **APER HEMS** et touchez **Installer**.
 
-Sur une version plus ancienne, avec HACS : menu ⋮ → **Dépôts personnalisés**, la même adresse, catégorie **Intégration**, puis redémarrez.
+Il n'apparaît pas encore ? **Ajouter grâce à un lien** (*Add from link*), collez `https://github.com/APERAssociation/ha-aper-hems`, puis
+**Ajouter**. Une connexion à un compte GitHub (gratuit) peut alors être demandée.
+
+Sur une version plus ancienne, avec HACS : cherchez aussi `APER HEMS`, installez-le, puis redémarrez.
 
 ### À la main
 
