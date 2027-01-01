@@ -691,8 +691,9 @@ class PlugInTests(unittest.IsolatedAsyncioTestCase):
         control = h.control
         self.assertEqual(control.watch_ends(NOW), [])
         h.station.status = "SuspendedEV"
+        self.assertEqual(control.watch_ends(NOW + timedelta(seconds=1)), [])
         self.assertEqual(control.watch_ends(NOW + timedelta(minutes=4)), [])
-        over = control.watch_ends(NOW + timedelta(minutes=5))
+        over = control.watch_ends(NOW + timedelta(minutes=5, seconds=1))
         self.assertEqual(over, [("Wallbox", True, NOW, NOW)])
         control.told_end("Wallbox")
         self.assertEqual(control.watch_ends(NOW + timedelta(minutes=6)), [])
@@ -705,6 +706,23 @@ class PlugInTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(control.watch_ends(NOW + timedelta(minutes=13)), [("Wallbox", False, NOW + timedelta(minutes=8),
                                                                            NOW + timedelta(minutes=8))])
 
+    def test_a_car_waking_up_after_a_pause_is_not_a_charge_over(self):
+        # Paused by the HEMS for 15 minutes, started again: the car says SuspendedEV for a few seconds while it wakes up, then
+        # charges: never said to ask for nothing more
+        h = Harness(FakeWallbox(status="Charging", current=16))
+        control = h.control
+        control.watch_ends(NOW)
+        h.station.status = "Finishing"
+        for minute in range(1, 15):
+            self.assertFalse(any(done for _, done, _, _ in control.watch_ends(NOW + timedelta(minutes=minute))))
+        h.station.status = "SuspendedEV"
+        self.assertFalse(any(done for _, done, _, _ in control.watch_ends(NOW + timedelta(minutes=15))))
+        h.station.status = "Charging"
+        self.assertEqual(control.watch_ends(NOW + timedelta(minutes=16)), [])
+        # Later, it really asks for nothing more: said
+        h.station.status = "SuspendedEV"
+        control.watch_ends(NOW + timedelta(minutes=17))
+        self.assertEqual(control.watch_ends(NOW + timedelta(minutes=22)), [("Wallbox", True, NOW, NOW + timedelta(minutes=16))])
 
     async def test_an_ocpp_wallbox_plugged_in_without_a_charge_now_is_started_then_paused(self):
         # A Wallbox (OCPP) waits for the order to start: plugged in, the planning waiting, its charge is started at its lowest

@@ -316,17 +316,22 @@ class ChargerControl:
             driver = self.driver_factory(self.hass, charger, charger.get(CONF_CHARGER_BRAND))
             if driver is None or driver.status() is None:
                 continue
-            end = self.ends.setdefault(name, {"started": None, "last_run": None, "told": False})
+            end = self.ends.setdefault(name, {"started": None, "last_run": None, "done_since": None, "told": False})
             if driver.is_unplugged():
-                end.update(started=None, last_run=None, told=False)
+                end.update(started=None, last_run=None, done_since=None, told=False)
                 continue
             if driver.is_running():
                 end["started"] = end["started"] or now
                 end["last_run"] = now
+                end["done_since"] = None
                 continue
+            # Asks for nothing more only once it has said so for DONE_AFTER_MINUTES: a car started again after a pause says it for a
+            # few seconds while it wakes up
+            end["done_since"] = (end["done_since"] or now) if driver.is_done() else None
+            done = end["done_since"] is not None and now - end["done_since"] >= timedelta(minutes=DONE_AFTER_MINUTES)
             if (not end["told"] and end["last_run"] is not None
                     and now - end["last_run"] >= timedelta(minutes=DONE_AFTER_MINUTES)):
-                over.append((name, driver.is_done(), end["started"], end["last_run"]))
+                over.append((name, done, end["started"], end["last_run"]))
             # Started, never charged, given up as the car asks for nothing (it refuses the charge)
             state = self.stations.get(name) or {}
             if (not end["told"] and end["last_run"] is None and state.get("blocked") and state.get("done_since") is not None
